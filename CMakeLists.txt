@@ -28,11 +28,25 @@ fetchcontent_declare(jwt-cpp
 set(JWT_BUILD_EXAMPLES OFF CACHE BOOL "disable building examples" FORCE)
 fetchcontent_makeavailable(jwt-cpp)
 
-file(DOWNLOAD
-  "https://raw.githubusercontent.com/SermetPekin/dotenv/refs/heads/main/include/dotenv.h"
-  "${CMAKE_CURRENT_SOURCE_DIR}/build/_deps/dotenv/dotenv.h"
-  STATUS DOWNLOAD_STATUS
-)
+set(DOTENV_INCLUDE_DIR "${CMAKE_BINARY_DIR}/_deps/dotenv")
+
+file(MAKE_DIRECTORY "${DOTENV_INCLUDE_DIR}")
+
+if (NOT EXISTS "${DOTENV_INCLUDE_DIR}/dotenv.h")
+	file(DOWNLOAD 
+		"https://raw.githubusercontent.com/SermetPekin/dotenv/refs/heads/main/include/dotenv.h"
+		"${DOTENV_INCLUDE_DIR}/dotenv.h"
+		STATUS DOWNLOAD_STATUS
+		TLS_VERIFY ON
+	)
+
+	list(GET DOWNLOAD_STATUS 0 DOWNLOAD_STATUS_CODE)
+
+	if(NOT DOWNLOAD_STATUS_CODE EQUAL 0)
+		message(FATAL_ERROR "Failed to download dotenv.h: ${DOWNLOAD_STATUS}")
+	endif()
+endif()
+
 
 include_directories(${Boost_INCLUDE_DIR})
 
@@ -41,6 +55,14 @@ file(GLOB_RECURSE SOURCES "src/*.cpp")
 add_executable(webeast ${SOURCES})
 
 target_include_directories(webeast PRIVATE "${CMAKE_BINARY_DIR}/_deps/dotenv")
+
+
+find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+
+target_link_libraries(webeast PRIVATE PkgConfig::SODIUM)
+
 
 if (WIN32)
 	target_link_libraries(webeast PRIVATE Boost::regex)

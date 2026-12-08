@@ -11,14 +11,14 @@ class category_repository
 {
 public:
     explicit category_repository(orm::database &db);
-    std::vector<categories> select_all();
-    std::optional<categories> select_one(int32_t id);
+    db_result<std::vector<categories>> select_all();
+    db_result<std::optional<categories>> select_one(int32_t id);
 
-    void update(int32_t id, const categories &category);
+    db_status update(int32_t id, const categories &category);
 
-    void create(const categories &category);
+    db_status create(const categories &category);
 
-    bool remove(int32_t id);
+    db_status remove(int32_t id);
 private:
     orm::database &m_db;
 };

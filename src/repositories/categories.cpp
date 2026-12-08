@@ -2,27 +2,31 @@
 
 category_repository::category_repository(orm::database &db): m_db(db) {}
 
-std::vector<categories> category_repository::select_all()
+db_result<std::vector<categories>> category_repository::select_all()
 {
     return m_db.select_all<categories>();
 }
 
-std::optional<categories> category_repository::select_one(int32_t id)
+db_result<std::optional<categories>> category_repository::select_one(int32_t id)
 {
     auto condition = orm::where(&categories::id, id);
     auto selected_categories = m_db.select<categories>(condition);
-    if (selected_categories.empty())
+
+    if (!selected_categories)
+        return std::unexpected(selected_categories.error());
+
+    if (selected_categories->empty())
         return std::nullopt;
 
-    return selected_categories[0];
+    return selected_categories->front();
 }
 
-void category_repository::create(const categories &category)
+db_status category_repository::create(const categories &category)
 {
-    m_db.insert<categories>(category);
+    return m_db.insert<categories>(category);
 }
 
-void category_repository::update(int32_t id, const categories &category)
+db_status category_repository::update(int32_t id, const categories &category)
 {
     auto fields = orm::set(
         orm::set_field(&categories::name, category.name),
@@ -31,10 +35,10 @@ void category_repository::update(int32_t id, const categories &category)
 
     auto update_field = orm::where(&categories::id, id);
 
-    m_db.update<categories>(fields, update_field);
+    return m_db.update<categories>(fields, update_field);
 }
 
-bool category_repository::remove(int32_t id)
+db_status category_repository::remove(int32_t id)
 {
     auto condition = orm::where(&categories::id, id);
 

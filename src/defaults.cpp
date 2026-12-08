@@ -6,7 +6,7 @@ namespace defaults
     const int32_t CLIENTS_MAX_CAPACITY = 25;
     const std::filesystem::path STATIC_DIR_PATH = "../static";
     const std::filesystem::path LOG_FILE_PATH = "../log/webeast.log";
-    const std::filesystem::path DB_PATH = "../db/user.sqlite3";
+    const std::filesystem::path DB_PATH = "../db/database.sqlite3";
     const std::filesystem::path CONFIG_PATH = "../config/webeast.toml";
     const conf::logging_opts LOG_OPTION = conf::logging_opts::File;
     const conf::server_type SERVER_TYPE = conf::server_type::Async;

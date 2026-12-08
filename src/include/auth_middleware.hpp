@@ -6,6 +6,18 @@
 #include "http.hpp"
 #include <utility>
 #include <nlohmann/json.hpp>
+#include <unordered_set>
+
+// The list of paths which do not require authentication middleware
+static const std::unordered_set<std::string> PUBLIC_ROUTES = {
+    "/api/auth/register",
+    "/api/auth/login",
+    "/api/categories",
+    "/api/products"
+};
+
+bool matches_dynamic_route(const std::string &path, const std::string &prefix);
+bool is_public_route(http::http_method method, const std::string &path);
 
 class auth_middleware
 {
@@ -15,17 +27,26 @@ public:
     template<typename Request, typename Response, typename Next>
     void operator()(Request &req, Response &resp, Next next)
     {
+        const auto &path = req.m_Path;
+
+        if (is_public_route(req.m_Method, req.m_Path))
+        {
+            next();
+            return;
+        }
+
         auto authorization = req.m_Headers["Authorization"];
 
         if (authorization.empty() || !authorization.starts_with("Bearer "))
         {
+            LOG_ERROR("Authorization token is missing");
             resp.set_status_code(http::http_status::Unauthorized);
             resp.set_body(nlohmann::json{
                 {"error", {
                     {"code", "INVALID_TOKEN"},
                     {"message", "Auhtorization token is missing"}
                 }}
-            });
+            }.dump());
             return;
         }
 
@@ -35,13 +56,14 @@ public:
 
         if (!user_id)
         {
+            LOG_ERROR("Auhtorization token is invalid or expired");
             resp.set_status_code(http::http_status::Unauthorized);
             resp.set_body(nlohmann::json{
                 {"error", {
                     {"code", "INVALID_TOKEN"},
                     {"message", "Auhtorization token is invalid or expired"}
                 }}
-            });
+            }.dump());
             return;
         }
 
@@ -52,5 +74,38 @@ public:
 private:
     jwt_service &_jwt;
 };
+
+bool matches_dynamic_route(const std::string &path, const std::string &prefix)
+{
+    if (!path.starts_with(prefix))
+        return false;
+
+    const auto id = path.substr(prefix.size());
+
+    return !id.empty() && id.find("/") == std::string::npos;
+}
+
+bool is_public_route(http::http_method method, const std::string& path)
+{
+    if (PUBLIC_ROUTES.contains(path))
+    {
+        return true;
+    }
+
+    if (method == http::http_method::Get &&
+        (matches_dynamic_route(path, "/api/categories/") ||
+         matches_dynamic_route(path, "/api/products/")))
+    {
+        return true;
+    }
+
+    if ((method == http::http_method::Put || method == http::http_method::Delete) &&
+        matches_dynamic_route(path, "/api/products/"))
+    {
+        return true;
+    }
+
+    return false;
+}
 
 #endif

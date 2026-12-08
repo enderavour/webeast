@@ -9,6 +9,8 @@
 #include <format>
 #include <nlohmann/json.hpp>
 #include <utility>
+#include <exception>
+#include <boost/core/verbose_terminate_handler.hpp>
 
 using boost::asio::ip::make_address;
 using json = nlohmann::json;
@@ -390,9 +392,12 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
             boost::smatch _match;
             auto handler_pair = m_Router.get_handler(request.m_Path, request.m_Method, _match);
 
+            bool final_handler_called = false;
 
             std::function<void()> final_handler = [&]()
             {
+                final_handler_called = true;
+
                 if (handler_pair.first == 0)
                 {
                     auto h = std::get<rt::callback_handler>(handler_pair.second);
@@ -445,11 +450,19 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
             {
                 if (i < m_Middlewares.size())
                 {
+                    LOG_INFO(std::format("Executing middleware #{}", i));
+
                     auto &mw = m_Middlewares[i++];
                     mw(request, response, next);
+
+                    LOG_INFO("Middleware completed");
                 }
                 else
+                {
+                    LOG_INFO("Executing final_handler");
                     final_handler();
+                    LOG_INFO("Final handler completed");
+                }
             };
 
             next();
@@ -458,7 +471,14 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
 
             std::string response_payload;
 
-            if (is_json_handler)
+            if (!final_handler_called)
+            {
+                response.set_header("Content-Length", std::to_string(response.get_body().size()));
+                response.set_header("Connection", "keep-alive");
+
+                response_payload = serialize_response(response);
+            }
+            else if (is_json_handler)
             {
                 const std::string body = j_response.get_body().dump();
 
@@ -534,7 +554,9 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
             std::string header_part = data.substr(0, pos + 4);
             std::string body_part = data.substr(pos + 4);
 
+            LOG_INFO("1. Before deserialize_request");
             auto request = http::deserialize_request(header_part);
+            LOG_INFO("2. After deserialize_request");
 
             const auto parse_json_body = [](const std::string& body) -> json
             {
@@ -562,8 +584,10 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
 
             buffer.consume(buffer.size());
 
+            LOG_INFO("3. Before get_handler");
             boost::smatch _match;
             auto handler_pair = m_Router.get_handler(request.m_Path, request.m_Method, _match);
+            LOG_INFO("4. After get_handler");
 
             std::function<void()> final_handler = [&]()
             {
@@ -592,12 +616,15 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                         j_body
                     };
 
+                    j_request.m_authContext = request.m_authContext;
+
                     h(j_request, j_response);
                 }
                 else if (handler_pair.first == 3)
                 {
                     auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
 
+                    LOG_INFO("Before parse_json_body");
                     auto j_body = parse_json_body(request.m_Body);
 
                     http::request<json> j_request{
@@ -608,6 +635,10 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                         request.m_Params,
                         j_body
                     };
+
+                    j_request.m_authContext = request.m_authContext;
+
+                    LOG_INFO("After parse_json_body");
 
                     h(j_request, j_response, _match);
                 }
@@ -628,7 +659,9 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 }
             };
 
+            LOG_INFO("5. Before middleware");
             next();
+            LOG_INFO("6. After middleware");
 
             const bool is_json_handler = handler_pair.first == 2 || handler_pair.first == 3;
 
@@ -642,6 +675,7 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 j_response.set_header("Connection", "keep-alive");
 
                 response_payload = serialize_response(j_response);
+                LOG_INFO("7. Before serialize_response");
             }
             else
             {
@@ -694,8 +728,22 @@ void sv::server::start()
         auto executor = m_AsioCTX.get_executor();
         boost::asio::co_spawn(executor,
             [this]() -> boost::asio::awaitable<void> { co_await run_async(); },
-            boost::asio::detached
+            [](std::exception_ptr ep)
+            {
+                if (!ep)
+                    return;
+                
+                try 
+                {
+                    std::rethrow_exception(ep);
+                } catch (const std::exception &e)
+                {
+                    LOG_ERROR(std::format("Coroutine exception: {}", e.what()));
+                }
+            }
         );
+        
+        std::set_terminate(boost::core::verbose_terminate_handler);
         m_AsioCTX.run();
     }
 }

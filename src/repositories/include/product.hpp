@@ -9,15 +9,15 @@ class product_repository
 public:
     explicit product_repository(orm::database &db);
 
-    std::vector<products> select_all();
+    db_result<std::vector<products>> select_all();
 
-    std::optional<products> select_by_id(int32_t id);
+    db_result<std::optional<products>> select_by_id(int32_t id);
 
-    bool remove(int32_t id);
+    db_status remove(int32_t id);
 
-    void update(int32_t id, const products &product);
+    db_status update(int32_t id, const products &product);
 
-    void create(const products &product);
+    db_status create(const products &product);
 private:
     orm::database &m_db;
 };

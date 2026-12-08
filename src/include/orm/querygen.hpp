@@ -19,6 +19,7 @@
 #include "foreignkey.hpp"
 #include "../logger.hpp"
 #include "../defaults.hpp"
+#include "error.hpp"
 #include <iostream>
 
 namespace orm
@@ -161,7 +162,7 @@ std::string make_insert_sql()
 
 // Queries
 template<typename T>
-void insert(sqlite3* db, const T& obj)
+db_status insert(sqlite3* db, const T& obj)
 {
     const auto sql = make_insert_sql<T>();
 
@@ -177,11 +178,13 @@ void insert(sqlite3* db, const T& obj)
 
     if (rc != SQLITE_OK)
     {
-        throw std::runtime_error(
-            std::string("SQLite prepare failed: ") +
-            sqlite3_errmsg(db) +
-            " | SQL: " + sql
-        );
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("insert: Error preparing SQL statement: {}", error_message));
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     try
@@ -192,23 +195,22 @@ void insert(sqlite3* db, const T& obj)
 
         if (rc != SQLITE_DONE)
         {
-            throw std::runtime_error(
-                std::string("SQLite insert failed: ") +
-                sqlite3_errmsg(db) +
-                " | SQL: " + sql
-            );
+            const char *error_message = sqlite3_errmsg(db);
+            LOG_ERROR(std::format("insert: Error in sqlite3_step: {}", error_message));
+            return std::unexpected(db_error{
+                .sqlite_error = rc,
+                .message = error_message,
+                .sql = sql
+            });
         }
 
         const auto rowid = sqlite3_last_insert_rowid(db);
 
-        conf::config_opts copts =
-            defaults::CONFIG.get_config_opts();
-
         LOG_INFO(
             std::format(
-                "INSERT succeeded. rowid={}, SQL={}",
+                "insert succeeded. rowid={}, SQL={}",
                 rowid,
-                sql
+                sq
             )
         );
     }
@@ -222,16 +224,21 @@ void insert(sqlite3* db, const T& obj)
 
     if (rc != SQLITE_OK)
     {
-        throw std::runtime_error(
-            std::string("SQLite finalize failed: ") +
-            sqlite3_errmsg(db)
-        );
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("insert: Error finalizing SQL statement: {}", error_message));
+        return std::unexpected({
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
+
+    return {};
 }
 
 // Conditional update
 template<typename T, typename Field, typename ...Condition>
-int32_t update(
+db_status update(
   sqlite3 *db,
   const Field &field,
   const Condition &...condition
@@ -264,8 +271,12 @@ int32_t update(
         sql += orm::sequential_where_clause(condition...);
     } catch (const std::runtime_error &e)
     {
-        LOG_ERROR(std::format("update: {}", e.what()));
-        return SQLITE_ERROR;
+        LOG_ERROR(std::format("update: Error forming the query: {}", e.what()))
+        return std::unexpected(db_error{
+            .sqlite_error = 0,
+            .message = e.what(),
+            .sql = sql
+        });
     }
 
     sql += ";";
@@ -276,20 +287,30 @@ int32_t update(
 
     if ((rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr)) != SQLITE_OK)
     {
+        const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format("update: Error preparing the SQL statement: {}", sqlite3_errmsg(db)));
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = orm::bind_fields(stmt, field);
 
     if (rc != SQLITE_OK)
     {
+        const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format(
             "update: failed to bind fields: {}",
-            sqlite3_errmsg(db)
+            error_message
         ));
         sqlite3_finalize(stmt);
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });;
     }
 
     int32_t where_index = static_cast<int32_t>(std::tuple_size_v<Field>) + 1;
@@ -298,28 +319,37 @@ int32_t update(
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("update: failed to bind condition: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("update: failed to bind condition: {}", error_message));
         sqlite3_finalize(stmt);
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE)
     {
-        LOG_ERROR(std::format("update: Error executing the SQL query: {}", sqlite3_errmsg(db)));
-
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("update: Error executing the SQL query: {}", error_message));
         sqlite3_finalize(stmt);
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });;
     }
 
     sqlite3_finalize(stmt);
-    return SQLITE_OK;
+    return {};
 }
 
 
 // Unconditional update
 template<typename T, typename Field>
-int32_t update(
+db_status update(
   sqlite3 *db,
   const Field &field
 ) {
@@ -348,14 +378,19 @@ int32_t update(
         }, field);
     } catch (const std::runtime_error &e)
     {
-        LOG_ERROR(std::format("update: {}", e.what()));
-        return SQLITE_ERROR;
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("update Error forming the update query: {}", error_message));
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     if (first)
     {
         LOG_ERROR("update: no fields to update");
-        return SQLITE_DONE;
+        return {};
     }
 
     sql += ";";
@@ -365,41 +400,56 @@ int32_t update(
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("update: Error preparing the SQL statement: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("update: Error preparing the SQL statement: {}", error_message));
 
         if (stmt)
             sqlite3_finalize(stmt);
 
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = orm::bind_fields(stmt, field);
 
     if (rc != SQLITE_OK)
     {
+        const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format(
             "update: failed to find binds: {}",
-            sqlite3_errmsg(db)
+            
         ));
         sqlite3_finalize(stmt);
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = sqlite3_step(stmt);
 
     if (rc != SQLITE_DONE)
     {
-        LOG_ERROR(std::format("update: Error executing the SQL query: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("update: Error executing the SQL query: {}", error_message));
 
         sqlite3_finalize(stmt);
-        return rc;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     sqlite3_finalize(stmt);
 }
 
 template<typename T, typename ...Condition>
-bool remove(
+db_status remove(
     sqlite3 *db,
     const Condition &...condition
 )
@@ -416,34 +466,49 @@ bool remove(
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("remove: failed to prepare statement: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("remove: failed to prepare statement: {}", error_message));
 
         if (stmt)
             sqlite3_finalize(stmt);
 
-        return false;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
-    orm::bind_conditions(stmt, 1, condition...);
+    rc = orm::bind_conditions(stmt, 1, condition...);
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("remove: failed to bind condition: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("remove: failed to bind condition: {}", error_message));
         sqlite3_finalize(stmt);
-        return false;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = sqlite3_step(stmt);
 
     if (rc != SQLITE_DONE)
     {
-        LOG_ERROR(std::format("remove: failed to execute query: {}", sqlite3_errmsg(db)));
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("remove: failed to execute query: {}", error_message));
         sqlite3_finalize(stmt);
-        return false;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     sqlite3_finalize(stmt);
-    return true;
+    return {};
 }
 
 template<typename T>
@@ -459,8 +524,21 @@ T read_column(sqlite3_stmt *stmt, int32_t idx)
     }
     else if constexpr (std::is_same_v<T, std::string>)
     {
-        const unsigned char *txt = sqlite3_column_text(stmt, idx);
-        return txt ? reinterpret_cast<const char*>(txt) : "";
+        const auto *txt = sqlite3_column_text(stmt, idx);
+
+        if (!txt)
+            return {};
+
+        const auto size = sqlite3_column_bytes(stmt, idx);
+
+        return std::string(
+            reinterpret_cast<const char*>(txt),
+            static_cast<std::size_t>(size)
+        );
+    }
+    else 
+    {
+        static_assert(!sizeof(T), "Unsupported SQLite column type");
     }
 }
 
@@ -522,23 +600,30 @@ std::string make_select_sql()
 }
 
 template<typename T>
-std::vector<T> select_all(sqlite3 *db)
+db_result<std::vector<T>> select_all(sqlite3 *db)
 {
     auto sql = make_select_sql<T>();
 
     sqlite3_stmt *stmt{};
 
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+    int32_t rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+
+    if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("Could not prepare SQL statement: {}", sqlite3_errmsg(db)));
-        return {};
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("Could not prepare SQL statement: {}", error_message));
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        })
     }
 
     std::vector<T> result;
 
     while (true)
     {
-        int rc = sqlite3_step(stmt);
+        int32_t rc = sqlite3_step(stmt);
 
         if (rc == SQLITE_ROW)
         {
@@ -550,7 +635,13 @@ std::vector<T> select_all(sqlite3 *db)
         }
         else
         {
-            LOG_ERROR(std::format("SQLite step error: {}", sqlite3_errmsg(db)));
+            const char *error_message = sqlite3_errmsg(db);
+            LOG_ERROR(std::format("SQLite step error: {}", error_message));
+            return std::unexpected(db_error{
+                .sqlite_error = rc,
+                .message = error_message,
+                .sql = sql
+            });
             sqlite3_finalize(stmt);
             return {};
         }
@@ -560,14 +651,21 @@ std::vector<T> select_all(sqlite3 *db)
 }
 
 template<typename T>
-std::vector<T> select_query(sqlite3 *db, std::string_view sql)
+db_result<std::vector<T>> select_query(sqlite3 *db, std::string_view sql)
 {
     sqlite3_stmt *stmt;
 
-    if (sqlite3_prepare_v2(db, sql.data(), -1, &stmt, nullptr) != SQLITE_OK)
+    int32_t rc = sqlite3_prepare_v2(db, sql.data(), -1, &stmt, nullptr);
+
+    if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("SQLite select error: {}", sqlite3_errmsg(db)));
-        return {};
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("SQLite select error: {}", error_message));
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     std::vector<T> result;
@@ -585,9 +683,14 @@ std::vector<T> select_query(sqlite3 *db, std::string_view sql)
                 sqlite3_finalize(stmt);
                 return result;
             default:
-                LOG_ERROR(std::format("SQLite step error: {}", sqlite3_errmsg(db)));
+                const char *error_message = sqlite3_errmsg(db);
+                LOG_ERROR(std::format("SQLite step error: {}", error_message));
                 sqlite3_finalize(stmt);
-                return {};
+                return std::unexpected(db_error{
+                    .sqlite_error = rc,
+                    .message = error_message,
+                    .sql = sql
+                });
         }
     }
 
@@ -596,24 +699,30 @@ std::vector<T> select_query(sqlite3 *db, std::string_view sql)
 }
 
 template<typename T>
-void create_table(sqlite3 *db)
+db_status create_table(sqlite3 *db)
 {
     auto sql = make_create_table_sql<T>();
 
     sqlite3_stmt *stmt;
     char *err;
 
-    if (sqlite3_exec(db, sql.data(), nullptr, nullptr, &err) != SQLITE_OK)
+    int32_t rc = sqlite3_exec(db, sql.data(), nullptr, nullptr, &err);
+
+    if (rc != SQLITE_OK)
     {
         std::string msg = err ? err : "Unknown SQL Error";
-        LOG_ERROR(std::format("SQLite step error: {}", msg));
+        LOG_ERROR(std::format("create_table: SQLite step error: {}", msg));
         sqlite3_free(err);
-        return;
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = msg,
+            .sql = sql
+        });
     }
 }
 
 template<typename T, typename Condition, typename ...Args>
-std::vector<T> select_where(
+db_result<std::vector<T>> select_where(
     sqlite3 *db, const Condition &condition, Args&& ...args
 )
 {
@@ -623,10 +732,17 @@ std::vector<T> select_where(
 
     sqlite3_stmt *stmt{};
 
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+    int32_t rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+
+    if (rc != SQLITE_OK)
     {
-        LOG_ERROR(std::format("Error preparing query: {}", sqlite3_errmsg(db)));
-        return {};
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("Error preparing query: {} | SQL: {}", error_message, sql));
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     int32_t index = 1;
@@ -635,18 +751,28 @@ std::vector<T> select_where(
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR("Error binding first condition");
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("select_where: Error binding first condition: {}", error_message));
         sqlite3_finalize(stmt);
-        return {};
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     rc = bind_conditions(stmt, index, std::forward<Args>(args)...);
 
     if (rc != SQLITE_OK)
     {
-        LOG_ERROR("Error binding options");
+        const char *error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format("select_where: Error binding options: {}", error_message));
         sqlite3_finalize(stmt);
-        return {};
+        return std::unexpected(db_error{
+            .sqlite_error = rc,
+            .message = error_message,
+            .sql = sql
+        });
     }
 
     std::vector<T> result;
@@ -664,9 +790,14 @@ std::vector<T> select_where(
                 return result;
                 break;
             default:
-                LOG_ERROR(std::format("Step error: {}", sqlite3_errmsg(db)));
+                const char *error_message = sqlite3_errmsg(db);
+                LOG_ERROR(std::format("select_where: Step error: {}", error_message));
                 sqlite3_finalize(stmt);
-                return {};
+                return std::unexpected(db_error{
+                    .sqlite_error = rc,
+                    .message = error_message,
+                    .sql = sql
+                });
         }
     }
 

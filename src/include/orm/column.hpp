@@ -10,7 +10,7 @@ namespace orm
     struct autoincrement_t {};
 
     inline constexpr primary_key_t primary_key{}; // Phantom instance of structure to pass if want to make attribute primary key
-    inline constexpr autoincrement_t autoincrement{}; // The same for autoincrement constraint
+    inline constexpr autoincrement_t autoincrement{}; // Phantom instance of structure to pass if want to make attribute autoincremental
 
     template<typename Class, typename Field>
     struct _column

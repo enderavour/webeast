@@ -3,24 +3,29 @@
 
 product_service::product_service(orm::database &db): m_repository(db) {}
 
-std::vector<products> product_service::get_all()
+db_result<std::vector<products>> product_service::get_all()
 {
     return m_repository.select_all();
 }
 
-std::optional<products> product_service::get_by_id(int32_t id)
+db_result<std::optional<products>> product_service::get_by_id(int32_t id)
 {
     return m_repository.select_by_id(id);
 }
 
-void product_service::update(int32_t id, const products &product)
+db_status product_service::update(int32_t id, const products &product)
 {
-    m_repository.update(id, product);
+    return m_repository.update(id, product);
 }
 
-bool product_service::remove(int32_t id)
+db_status product_service::remove(int32_t id)
 {
     return m_repository.remove(id);
+}
+
+db_status product_service::create(const products &product)
+{
+    return m_repository.create(product);
 }
 
 validation_result validate_product_schema(const json& body)

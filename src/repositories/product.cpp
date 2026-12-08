@@ -3,29 +3,33 @@
 
 product_repository::product_repository(orm::database &db): m_db(db) {}
 
-std::vector<products> product_repository::select_all()
+db_result<std::vector<products>> product_repository::select_all()
 {
     return m_db.select_all<products>();
 }
 
-std::optional<products> product_repository::select_by_id(int32_t id)
+db_result<std::optional<products>> product_repository::select_by_id(int32_t id)
 {
     auto condition = orm::where(&products::id, id);
     auto matching_products = m_db.select<products>(condition);
-    if (matching_products.empty())
+
+    if (!matching_products)
+        return std::unexpected(matching_products.error());
+
+    if (matching_products->empty())
         return std::nullopt;
 
-    return matching_products[0];
+    return matching_products->front();
 }
 
-bool product_repository::remove(int32_t id)
+db_status product_repository::remove(int32_t id)
 {
     auto condition = orm::where(&products::id, id);
 
     return m_db.remove<products>(condition);
 }
 
-void product_repository::update(int32_t id, const products &product)
+db_status product_repository::update(int32_t id, const products &product)
 {
     auto fields = orm::set(
         orm::set_field(&products::category_id, product.category_id),
@@ -37,10 +41,10 @@ void product_repository::update(int32_t id, const products &product)
 
     auto condition = orm::where(&products::id, id);
 
-    m_db.update<products>(fields, condition);
+    return m_db.update<products>(fields, condition);
 }
 
-void product_repository::create(const products &product)
+db_status product_repository::create(const products &product)
 {
-    m_db.insert<products>(product);
+    return m_db.insert<products>(product);
 }

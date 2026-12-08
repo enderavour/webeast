@@ -7,3 +7,4 @@
 webeast.log
 user.sqlite3
 .env
+venv/

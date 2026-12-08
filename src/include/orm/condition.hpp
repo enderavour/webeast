@@ -59,7 +59,7 @@ std::string where_clause(
     const condition<T, Member, Value> &cond
 )
 {
-    std::string sql = " WHERE ";
+    std::string sql;
     sql += orm::column_name(cond.member);
     sql += " = ?";
 

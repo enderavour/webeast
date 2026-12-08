@@ -6,6 +6,7 @@
 #include "include/defaults.hpp"
 #include "include/logger.hpp"
 #include "include/orm/orm.hpp"
+#include "include/security/password.hpp"
 #include "models/create.hpp"
 #include "models/products.hpp"
 #include "models/categories.hpp"
@@ -13,11 +14,13 @@
 #include "services/include/carts.hpp"
 #include "services/include/product.hpp"
 #include "services/include/categories.hpp"
+#include "services/include/user.hpp"
 #include "include/jwt_service.hpp"
 #include "include/auth_middleware.hpp"
 #include "mocks/categories.hpp"
 
 #include <dotenv.h>
+#include <sodium.h>
 #include <format>
 
 #include <chrono>
@@ -36,9 +39,16 @@ int32_t main()
     category_service categ_service(db);
     carts_service cservice(db);
     cart_items_service citems_service(db);
+    user_service uservice(db);
 
     dotenv denv("../.env");
     const std::string jwt_secret = denv.get("JWT_SECRET", "");
+
+    if (sodium_init() < 0)
+    {
+        LOG_ERROR("Could not initialize libsodium");
+        std::exit(-1);
+    }
 
     jwt_service jwt(jwt_secret);
     auth_middleware auth(jwt);
@@ -52,9 +62,11 @@ int32_t main()
     // Timing Middleware
     server.use([](auto &req, auto &res, auto next)
     {
+        LOG_INFO("Timing middleware: BEFORE next");
         auto t1 = std::chrono::high_resolution_clock::now();
         next();
         auto t2 = std::chrono::high_resolution_clock::now();
+        LOG_INFO("Timing middleware: AFTER next");
 
         auto ms = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
 
@@ -63,6 +75,109 @@ int32_t main()
 
     // JWT middleware
     server.use(auth_middleware{auth});
+
+    // Login
+    server.post("/api/auth/login", [&uservice, &jwt](
+        const http::request<nlohmann::json>& request,
+        http::response_builder<nlohmann::json>& response
+    ){
+        const auto &body = request.m_Body;
+
+        if (!body.contains("email") || !body.contains("password"))
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            return;
+        }
+
+        auto user = uservice.get_by_email(
+            body["email"].get<std::string>()
+        );
+
+        if (!user || !security::verify_password(
+            body["password"].get<std::string>(),
+            user->password_hash
+        ))
+        {
+            response.set_status_code(http::http_status::Unauthorized);
+            response.set_body({
+                {"error", "Invalid email or password"}
+            });
+            return;
+        }
+
+        const std::string token = jwt.create_token(user->id);
+
+        response.set_status_code(http::http_status::Ok);
+        response.set_header("Content-Type", "application/json");
+
+        response.set_body({
+            {"access_token", token},
+            {"token_type", "Bearer"}
+        });
+    });
+
+    // Register
+    server.post("/api/auth/register", [&uservice](
+        const http::request<nlohmann::json>& request,
+        http::response_builder<nlohmann::json>& response
+    ) {
+        const auto& body = request.m_Body;
+
+        if (!body.contains("email") ||
+            !body.contains("password") ||
+            !body.contains("first_name") ||
+            !body.contains("last_name") ||
+            !body["email"].is_string() ||
+            !body["password"].is_string() ||
+            !body["first_name"].is_string() ||
+            !body["last_name"].is_string())
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body({
+                {"error", "Invalid registration data"}
+            });
+            return;
+        }
+
+        const std::string email = body["email"];
+        const std::string password = body["password"];
+        const std::string first_name = body["first_name"];
+        const std::string last_name = body["last_name"];
+
+        if (email.empty() || password.empty() ||
+            first_name.empty() || last_name.empty())
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body({
+                {"error", "Fields cannot be empty"}
+            });
+            return;
+        }
+
+        if (uservice.get_by_email(email))
+        {
+            response.set_status_code(http::http_status::Conflict);
+            response.set_body({
+                {"error", "User with this email already exists"}
+            });
+            return;
+        }
+
+        users user{};
+        user.email = email;
+        user.password_hash = security::hash_password(password);
+        user.first_name = first_name;
+        user.last_name = last_name;
+        user.role = static_cast<int32_t>(users_roles::User);
+
+        uservice.create(user);
+
+        response.set_status_code(http::http_status::Created);
+        response.set_header("Content-Type", "application/json");
+        response.set_body({
+            {"message", "User successfully registered"}
+        });
+    });
 
     // Products
     server.get("/api/products",
@@ -87,9 +202,9 @@ int32_t main()
             }
 
 
+            response.set_header("Content-Type", "application/json");
             response.set_status_code(http::http_status::Ok);
             response.set_body(result);
-            response.set_header("Content-Type", "application/json");
         }
     );
     server._delete("/api/products/{}", [&prod_service](
@@ -99,23 +214,31 @@ int32_t main()
     )
     {
         const std::string id_str = dynamic_get_match(_match, 1);
-        int32_t id;
+        int32_t id = 0;
 
         try
         {
-            size_t pos = 0;
-            id = std::stoi(id_str, &pos);
+            std::size_t pos = 0;
+            const auto parsed_id = std::stoll(id_str, &pos);
 
-            if (pos != id_str.size() || id <= 0)
+            if (pos != id_str.size() ||
+                parsed_id <= 0 ||
+                parsed_id > std::numeric_limits<int32_t>::max())
             {
-                throw std::invalid_argument("Invalid product ID");
+                response.set_status_code(http::http_status::BadRequest);
+                response.set_body({
+                    {"status", "error"},
+                    {"message", "Invalid product ID"}
+                });
+                return;
             }
+
+            id = static_cast<int32_t>(parsed_id);
         }
         catch (const std::exception&)
         {
             response.set_status_code(http::http_status::BadRequest);
-            response.set_header("Content-Type", "application/json");
-            response.set_body(nlohmann::json{
+            response.set_body({
                 {"status", "error"},
                 {"message", "Invalid product ID"}
             });
@@ -125,8 +248,7 @@ int32_t main()
         if (!prod_service.remove(id))
         {
             response.set_status_code(http::http_status::InternalServerError);
-            response.set_header("Content-Type", "application/json");
-            response.set_body(nlohmann::json{
+            response.set_body({
                 {"status", "error"},
                 {"message", "Could not remove the product"}
             });
@@ -134,8 +256,7 @@ int32_t main()
         }
 
         response.set_status_code(http::http_status::Ok);
-        response.set_header("Content-Type", "application/json");
-        response.set_body(nlohmann::json{
+        response.set_body({
             {"status", "ok"},
             {"message", "Product was successfully deleted."}
         });
@@ -159,12 +280,12 @@ int32_t main()
                 if (parsed != id_str.size() || product_id <= 0)
                     throw std::invalid_argument("Invalid product ID");
             }
-            catch (const std::exception&)
+            catch (const std::exception &e)
             {
                 response.set_status_code(http::http_status::BadRequest);
                 response.set_header("Content-Type", "application/json");
                 response.set_body(nlohmann::json{
-                    {"error", "Invalid product ID"}
+                    {"error", e.what()}
                 });
                 return;
             }
@@ -213,13 +334,13 @@ int32_t main()
                 if (pos != id_str.size() || product_id <= 0)
                     throw std::invalid_argument("Invalid product ID");
             }
-            catch (const std::exception&)
+            catch (const std::exception &e)
             {
                 response.set_status_code(http::http_status::BadRequest);
                 response.set_header("Content-Type", "application/json");
                 response.set_body(nlohmann::json{
                     {"status", "error"},
-                    {"message", "Invalid product ID"}
+                    {"message", e.what()}
                 });
                 return;
             }
@@ -257,10 +378,12 @@ int32_t main()
             }
         }
     );
-    server.post("/api/products", [&db](
-        const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response
-    ) {
-        const auto &body = request.m_Body;
+    server.post("/api/products", [&prod_service](
+        const http::request<nlohmann::json>& request,
+        http::response_builder<nlohmann::json>& response
+    )
+    {
+        const auto& body = request.m_Body;
 
         response.set_header("Content-Type", "application/json");
 
@@ -269,30 +392,40 @@ int32_t main()
         if (!validation.ok())
         {
             response.set_status_code(http::http_status::BadRequest);
-            response.set_body(nlohmann::json{
+            response.set_body({
                 {"error", "Validation failed"},
                 {"details", validation.to_json()}
             });
+            return;
         }
 
         try
         {
-            db.insert<products>({
-                0, body.at("category_id").get<int32_t>(), body.at("name").get<std::string>(),
-                body.at("description").get<std::string>(), body.at("price").get<int32_t>(), body.at("stock").get<int32_t>()
-            });
+            products product{
+                0,
+                body.at("category_id").get<int32_t>(),
+                body.at("name").get<std::string>(),
+                body.at("description").get<std::string>(),
+                body.at("price").get<int32_t>(),
+                body.at("stock").get<int32_t>()
+            };
 
-            response.set_status_code(http::http_status::Ok);
-            response.set_body(nlohmann::json::object({
-                {"status", 201},
-                {"details", "Product was successfully added."}
-            }));
-        } catch (const std::exception &e)
+            prod_service.create(product);
+
+            response.set_status_code(http::http_status::Created);
+            response.set_body({
+                {"status", "success"},
+                {"message", "Product was successfully added."}
+            });
+        }
+        catch (const std::exception& e)
         {
-            LOG_INFO(std::format("Failed to validate and add the product: {}", e.what()));
+            LOG_INFO(std::format("Failed to create product: {}", e.what()));
 
             response.set_status_code(http::http_status::InternalServerError);
-            response.set_body(nlohmann::json{"error", "Internal server error"});
+            response.set_body({
+                {"error", "Internal server error"}
+            });
         }
     });
     // -------------------------------
@@ -304,6 +437,18 @@ int32_t main()
     )
     {
         auto categories = categ_service.get_all();
+
+        LOG_INFO(std::format("All categories: {}", categories.size()));
+
+        if (categories.empty())
+        {
+            response.set_status_code(http::http_status::NotFound);
+            response.set_body(nlohmann::json{
+                {"error", "Categories are empty"}
+            });
+            response.set_header("Content-Type", "nlohmann/json");
+            return;
+        }
 
         nlohmann::json resulting_array = nlohmann::json::array();
 
@@ -435,7 +580,6 @@ int32_t main()
        http::response_builder<nlohmann::json> &response,
        boost::smatch &_match
     ){
-
         try
         {
             auto json_content = request.m_Body;
@@ -464,82 +608,345 @@ int32_t main()
             });
         }
     });
-    server.get("/api/cart", [&cservice](const http::request<std::string> &request, http::response_builder<std::string> &response){
+    server.get("/api/cart", [&cservice, &citems_service](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response){
+        if (!request.m_authContext)
+        {
+            response.set_status_code(http::http_status::Unauthorized);
+            return;
+        }
 
+        const int32_t user_id = request.m_authContext->user_id;
+
+        LOG_INFO(std::format("Authenticated user: {}", user_id));
+
+        auto cart = cservice.get_by_user_id(user_id);
+
+        if (!cart)
+        {
+            LOG_INFO("Cart not found on user");
+
+            response.set_status_code(http::http_status::NotFound);
+            response.set_body({
+                {"error", "Cart not found"}
+            });
+            return;
+        }
+
+        auto items = citems_service.get_by_cart_id(cart->id);
+
+        response.set_status_code(http::http_status::Ok);
+
+        auto ret_json = json::object();
+        ret_json["id"] = cart->id;
+        ret_json["items"] = json::array();
+
+        if (!items.empty())
+        {
+            for (const auto &item: items)
+            {
+                auto obj = nlohmann::json{
+                    {"id", item.id},
+                    {"cart_id", item.cart_id},
+                    {"product_id", item.product_id},
+                    {"quantity", item.quantity}
+                };
+
+                ret_json["items"].push_back(obj);
+            }
+        }
+
+        response.set_body(ret_json);
     });
-    server.get("/greet/{}",
-        [](const http::request<std::string> &request, http::response_builder<std::string> &response, boost::smatch &_match)
+    server.put("/api/cart/items/{}", 
+        [&cservice, &citems_service](
+            const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response,
+            boost::smatch &_match
+        ){
+        if (!request.m_authContext)
         {
-            auto matched = dynamic_get_match(_match, 1);
-
-            response.set_status_code(http::http_status::Ok);
-            response.set_body(std::format("<h1>Hello, {}!</h1>", matched));
-            response.set_header("Content-Type", "text/html");
-        }
-    );
-    server.post("/jsonp",
-        [](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response)
-        {
-            LOG_INFO(std::format("Received JSON from server: {}", request.m_Body.dump()));
-            auto json_obj = nlohmann::json::object({
-                {"status", 200},
-                {"response", "Ok!"}
+            response.set_status_code(http::http_status::Unauthorized);
+            response.set_body(nlohmann::json{
+                {"error", "Authentication required"}
             });
-
-            response.set_status_code(http::http_status::Ok);
-            response.set_body(json_obj);
-            response.set_header("Content-Length", std::to_string(
-               json_obj.dump().size()
-            ));
-            response.set_header("Content-Type", "application/json");
+            return;
         }
-    );
 
-    // Misc
-    server.post("/jsond/{}",
-        [](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response, boost::smatch &_match)
+        const int32_t user_id = request.m_authContext->user_id;
+
+        auto cart = cservice.get_by_user_id(user_id);
+
+        if (!cart)
         {
-            auto json_matched = dynamic_get_match(_match, 1);
-
-            auto json_obj = nlohmann::json::object({
-                {"status", 200},
-                {"response", json_matched}
+            response.set_status_code(http::http_status::NotFound);
+            response.set_body(nlohmann::json{
+                {"status", "Not found"},
+                {"error", "The user cart could not be found"}
             });
-
-            LOG_INFO(std::format("JSON Object: {}", json_obj.dump()));
-
-            response.set_status_code(http::http_status::Ok);
-            response.set_body(json_obj);
-            response.set_header("Content-Length", std::to_string(json_obj.dump().size()));
-            response.set_header("Content-Type", "application/json");
+            return;
         }
-    );
-    server.get("/jsond/{}",
-        [](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response, boost::smatch &_match)
-        {
-            auto json_matched = dynamic_get_match(_match, 1);
 
-            auto json_obj = nlohmann::json::object({
-                {"status", 200},
-                {"response", json_matched}
+        const int32_t item_id = std::stol(dynamic_get_match(_match, 1));
+
+        auto cart_item = citems_service.get_by_id(item_id);
+
+        if (!cart_item)
+        {
+            response.set_status_code(http::http_status::NotFound);
+            response.set_body(nlohmann::json{
+                {"status", "Not found"},
+                {"error", "The cart item could not be found by the provided ID."}
             });
+            return;
+        }
+
+        if (cart_item->cart_id != cart->id)
+        {
+            response.set_status_code(http::http_status::Forbidden);
+            response.set_body(nlohmann::json{
+                {"status", "Not found"},
+                {"error", "Provided Cart item ID and cart ID are not matching"}
+            });
+            return;
+        }
+
+        if (!request.m_Body.contains("quantity") || !request.m_Body["quantity"].is_number_integer())
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body(nlohmann::json{
+                {"error", "The provided is not provided or is not an integer"}
+            });
+            return;
+        }
+
+        const int32_t quantity = request.m_Body["quantity"];
+
+        if (quantity <= 0)
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body(nlohmann::json{
+                {"error", "Quantity cannot be less than zero"}
+            });
+            return;
+        }
+
+        citems_service.update_quantity(cart_item->id, quantity);
+
+        response.set_status_code(http::http_status::Ok);
+        response.set_body(nlohmann::json{
+            {"status", "ok"},
+            {"message", "Update completed successfully"}
+        });
+    });
+    server.post("/api/cart/items", [&prod_service, &cservice, &citems_service](
+        const http::request<nlohmann::json> &request, 
+        http::response_builder<nlohmann::json> &response)
+    {
+        if (!request.m_authContext)
+        {
+            response.set_status_code(http::http_status::Unauthorized);
+            response.set_body(nlohmann::json{
+                {"error", "Authentication required"}
+            });
+            return;
+        }
+
+        const int32_t user_id = request.m_authContext->user_id;
+
+        if (!request.m_Body.contains("product_id") ||
+            !request.m_Body.contains("quantity") || 
+            !request.m_Body["product_id"].is_number_integer() ||
+            !request.m_Body["quantity"].is_number_integer())
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body(nlohmann::json{
+                {"error", "Quantity must be an integer"}
+            });
+            return;
+        }
+
+        const int32_t product_id = request.m_Body["product_id"];
+        const int32_t quantity = request.m_Body["quantity"];
+
+        if (product_id <= 0 || quantity <= 0)
+        {
+            response.set_status_code(http::http_status::BadRequest);
+            response.set_body(nlohmann::json{
+                {"error", "Product ID and quantity must be greater than zero"}
+            });
+            return;
+        }
+
+        auto product = prod_service.get_by_id(product_id);
+
+        if (!product)
+        {
+            response.set_status_code(http::http_status::NotFound);
+            response.set_body(nlohmann::json{
+                {"error", "The product is not found"}
+            });
+            return;
+        }
+
+        auto cart = cservice.get_by_user_id(user_id);
+
+        if (!cart)
+        {
+            carts new_cart{
+                .id = 0,
+                .user_id = user_id
+            };
+
+            cservice.create(new_cart);
+            cart = cservice.get_by_user_id(user_id);
+
+            if (!cart)
+            {
+                response.set_status_code(http::http_status::InternalServerError);
+                response.set_body(nlohmann::json{
+                    {"error", "Error creating the cart"}
+                });
+                return;
+            }
+        }
+
+        auto existing_item = citems_service.get_by_cart_and_product(cart->id, product_id);
+
+        if (existing_item)
+        {
+            citems_service.update_quantity(
+                existing_item->id, 
+                existing_item->quantity + quantity
+            );
+        }
+        else 
+        {
+            cart_items item{
+                .id = 0,
+                .cart_id = cart->id,
+                .product_id = product_id,
+                .quantity = quantity
+            };
+
+            citems_service.create(item);
+        }
+
+        response.set_status_code(http::http_status::Created);
+        response.set_body({
+            {"message", "Product added to the cart."}
+        });
+    }); 
+    server._delete("/api/cart/items/{}",
+        [&cservice, &citems_service](
+            const http::request<nlohmann::json>& request,
+            http::response_builder<nlohmann::json>& response,
+            boost::smatch& _match
+        )
+        {
+            if (!request.m_authContext)
+            {
+                response.set_status_code(http::http_status::Unauthorized);
+                response.set_body({
+                    {"error", "Authentication required"}
+                });
+                return;
+            }
+
+            int32_t id = 0;
+
+            try
+            {
+                const std::string id_str = dynamic_get_match(_match, 1);
+                std::size_t pos = 0;
+
+                id = std::stoi(id_str, &pos);
+
+                if (pos != id_str.size() || id <= 0)
+                    throw std::invalid_argument("Invalid cart item ID");
+            }
+            catch (const std::exception&)
+            {
+                response.set_status_code(http::http_status::BadRequest);
+                response.set_body({
+                    {"error", "Invalid cart item ID"}
+                });
+                return;
+            }
+
+            const int32_t user_id = request.m_authContext->user_id;
+
+            auto cart = cservice.get_by_user_id(user_id);
+
+            if (!cart)
+            {
+                response.set_status_code(http::http_status::NotFound);
+                response.set_body({
+                    {"error", "Cart not found"}
+                });
+                return;
+            }
+
+            auto cart_item = citems_service.get_by_id(id);
+
+            if (!cart_item || cart_item->cart_id != cart->id)
+            {
+                response.set_status_code(http::http_status::NotFound);
+                response.set_body({
+                    {"error", "Cart item not found"}
+                });
+                return;
+            }
+
+            if (!citems_service.remove(id))
+            {
+                response.set_status_code(http::http_status::InternalServerError);
+                response.set_body({
+                    {"error", "Could not remove cart item"}
+                });
+                return;
+            }
 
             response.set_status_code(http::http_status::Ok);
-            response.set_body(json_obj);
-            response.set_header("Content-Length", std::to_string(
-               json_obj.dump().size()
-            ));
-            response.set_header("Content-Type", "application/json");
+            response.set_body({
+                {"message", "Cart item successfully removed"}
+            });
         }
     );
-
-    server.head("/hd",
-        [](const http::request<std::string> &request, http::response_builder<std::string> &response, boost::smatch &_match)
+    server._delete("/api/cart", 
+        [&cservice, &citems_service](
+            const http::request<nlohmann::json> &request,
+            http::response_builder<nlohmann::json> &response,
+            boost::smatch &_smatch
+        )
         {
-            for (const auto &hdr: request.m_Headers)
-                response.set_header(hdr.first, hdr.second);
+            if (!request.m_authContext)
+            {
+                response.set_status_code(http::http_status::Unauthorized);  
+                response.set_body({"error", "Authentication required"});
+                return;
+            }
+
+            int32_t user_id = request.m_authContext->user_id;
+
+            auto cart = cservice.get_by_user_id(user_id);
+
+            if (!cart)
+            {
+                response.set_status_code(http::http_status::NotFound);
+                response.set_body({
+                    {"status", "error"},
+                    {"message", "The cart is not found"}
+                });
+                return;
+            }
+
+            citems_service.remove_by_cart_id(cart->id);
+
+            response.set_status_code(http::http_status::Ok);
+            response.set_body(nlohmann::json{
+                {"status", "ok"},
+                {"message", "Cart cleared successfully"}
+            });
         }
     );
-
     server.start();
 }

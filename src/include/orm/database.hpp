@@ -7,7 +7,7 @@
 #include "querygen.hpp"
 #include <format>
 #include <stdexcept>
-
+#include "error.hpp"
 
 namespace orm
 {
@@ -46,43 +46,43 @@ public:
     }
 
     template<typename T>
-    void insert(const T &obj)
+    db_status insert(const T &obj)
     {
-        orm::insert<T>(m_Conn, obj);
+        return orm::insert<T>(m_Conn, obj);
     }
 
     template<typename T>
-    void create_table()
+    db_status create_table()
     {
-        orm::create_table<T>(m_Conn);
+        return orm::create_table<T>(m_Conn);
     }
 
     template<typename T>
-    std::vector<T> select_all()
+    db_result<std::vector<T>> select_all()
     {
         return orm::select_all<T>(m_Conn);
     }
 
     template<typename T, typename Condition, typename ...Args>
-    std::vector<T> select(const Condition &condition, Args&& ...args)
+    db_result<std::vector<T>> select(const Condition &condition, Args&& ...args)
     {
         return orm::select_where<T, Condition, Args...>(m_Conn, condition, std::forward<Args>(args)...);
     }
 
     template<typename T, typename Field>
-    void update(const Field &field)
+    db_status update(const Field &field)
     {
-        orm::update<T>(m_Conn, field);
+        return orm::update<T>(m_Conn, field);
     }
 
     template<typename T, typename Field, typename Condition>
-    void update(const Field &field, const Condition &condition)
+    db_status update(const Field &field, const Condition &condition)
     {
-        orm::update<T>(m_Conn, field, condition);
+        return orm::update<T>(m_Conn, field, condition);
     }
 
     template<typename T, typename Condition>
-    bool remove(const Condition &condition)
+    db_status remove(const Condition &condition)
     {
         return orm::remove<T>(m_Conn, condition);
     }
