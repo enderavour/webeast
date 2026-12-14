@@ -26,7 +26,7 @@ db_result<std::optional<cart_items>> cart_items_service::get_by_cart_and_product
 
 db_status cart_items_service::update_quantity(int32_t id, int32_t quantity)
 {
-    c_items_repo.update_quantity(id, quantity);
+    return c_items_repo.update_quantity(id, quantity);
 }
 
 db_status cart_items_service::remove(int32_t id)

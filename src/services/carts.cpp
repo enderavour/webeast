@@ -5,7 +5,7 @@ carts_service::carts_service(orm::database &db): _carts_repo(db) {}
 
 db_status carts_service::create(const carts &cart)
 {
-    _carts_repo.create(cart);
+    return _carts_repo.create(cart);
 }
 
 db_result<std::optional<carts>> carts_service::get_by_id(int32_t carts_id)

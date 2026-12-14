@@ -210,7 +210,7 @@ db_status insert(sqlite3* db, const T& obj)
             std::format(
                 "insert succeeded. rowid={}, SQL={}",
                 rowid,
-                sq
+                sql
             )
         );
     }
@@ -226,7 +226,7 @@ db_status insert(sqlite3* db, const T& obj)
     {
         const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format("insert: Error finalizing SQL statement: {}", error_message));
-        return std::unexpected({
+        return std::unexpected(db_error{
             .sqlite_error = rc,
             .message = error_message,
             .sql = sql
@@ -271,7 +271,7 @@ db_status update(
         sql += orm::sequential_where_clause(condition...);
     } catch (const std::runtime_error &e)
     {
-        LOG_ERROR(std::format("update: Error forming the query: {}", e.what()))
+        LOG_ERROR(std::format("update: Error forming the query: {}", e.what()));
         return std::unexpected(db_error{
             .sqlite_error = 0,
             .message = e.what(),
@@ -381,7 +381,7 @@ db_status update(
         const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format("update Error forming the update query: {}", error_message));
         return std::unexpected(db_error{
-            .sqlite_error = rc,
+            .sqlite_error = 0,
             .message = error_message,
             .sql = sql
         });
@@ -420,7 +420,7 @@ db_status update(
         const char *error_message = sqlite3_errmsg(db);
         LOG_ERROR(std::format(
             "update: failed to find binds: {}",
-            
+            error_message
         ));
         sqlite3_finalize(stmt);
         return std::unexpected(db_error{
@@ -616,7 +616,7 @@ db_result<std::vector<T>> select_all(sqlite3 *db)
             .sqlite_error = rc,
             .message = error_message,
             .sql = sql
-        })
+        });
     }
 
     std::vector<T> result;
@@ -664,7 +664,7 @@ db_result<std::vector<T>> select_query(sqlite3 *db, std::string_view sql)
         return std::unexpected(db_error{
             .sqlite_error = rc,
             .message = error_message,
-            .sql = sql
+            .sql = std::string(sql)
         });
     }
 
@@ -689,7 +689,7 @@ db_result<std::vector<T>> select_query(sqlite3 *db, std::string_view sql)
                 return std::unexpected(db_error{
                     .sqlite_error = rc,
                     .message = error_message,
-                    .sql = sql
+                    .sql = std::string(sql.data(), sql.size())
                 });
         }
     }
@@ -719,6 +719,7 @@ db_status create_table(sqlite3 *db)
             .sql = sql
         });
     }
+    return {};
 }
 
 template<typename T, typename Condition, typename ...Args>
@@ -747,7 +748,7 @@ db_result<std::vector<T>> select_where(
 
     int32_t index = 1;
 
-    int32_t rc = bind_conditions(stmt, 1, condition, std::forward<Args>(args)...);
+    rc = bind_conditions(stmt, 1, condition, std::forward<Args>(args)...);
 
     if (rc != SQLITE_OK)
     {

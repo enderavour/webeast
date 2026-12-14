@@ -53,7 +53,7 @@ db_status carts_items_repository::update_quantity(int32_t id, int32_t quantity)
 
     auto update_id = orm::where(&cart_items::id, id);
 
-    m_db.update<cart_items>(fields, update_id);
+    return m_db.update<cart_items>(fields, update_id);
 }
 
 db_status carts_items_repository::remove(int32_t id)
