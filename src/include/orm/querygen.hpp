@@ -39,8 +39,6 @@ std::string make_create_table_sql()
         (
             [&]
             {
-
-
                 if (!first)
                     sql += ",";
 
@@ -722,23 +720,40 @@ db_status create_table(sqlite3 *db)
     return {};
 }
 
+
 template<typename T, typename Condition, typename ...Args>
 db_result<std::vector<T>> select_where(
-    sqlite3 *db, const Condition &condition, Args&& ...args
+    sqlite3* db,
+    const Condition& condition,
+    Args&&... args
 )
 {
     std::string sql = make_select_sql<T>();
     sql += " ";
-    sql += orm::sequential_where_clause(condition);
+    sql += orm::sequential_where_clause(
+        condition,
+        std::forward<Args>(args)...
+    );
 
-    sqlite3_stmt *stmt{};
+    sqlite3_stmt* stmt = nullptr;
 
-    int32_t rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+    int32_t rc = sqlite3_prepare_v2(
+        db,
+        sql.c_str(),
+        -1,
+        &stmt,
+        nullptr
+    );
 
     if (rc != SQLITE_OK)
     {
-        const char *error_message = sqlite3_errmsg(db);
-        LOG_ERROR(std::format("Error preparing query: {} | SQL: {}", error_message, sql));
+        const char* error_message = sqlite3_errmsg(db);
+        LOG_ERROR(std::format(
+            "Error preparing query: {} | SQL: {}",
+            error_message,
+            sql
+        ));
+
         return std::unexpected(db_error{
             .sqlite_error = rc,
             .message = error_message,
@@ -746,29 +761,24 @@ db_result<std::vector<T>> select_where(
         });
     }
 
-    int32_t index = 1;
-
-    rc = bind_conditions(stmt, 1, condition, std::forward<Args>(args)...);
-
-    if (rc != SQLITE_OK)
-    {
-        const char *error_message = sqlite3_errmsg(db);
-        LOG_ERROR(std::format("select_where: Error binding first condition: {}", error_message));
-        sqlite3_finalize(stmt);
-        return std::unexpected(db_error{
-            .sqlite_error = rc,
-            .message = error_message,
-            .sql = sql
-        });
-    }
-
-    rc = bind_conditions(stmt, index, std::forward<Args>(args)...);
+    rc = bind_conditions(
+        stmt,
+        1,
+        condition,
+        std::forward<Args>(args)...
+    );
 
     if (rc != SQLITE_OK)
     {
-        const char *error_message = sqlite3_errmsg(db);
-        LOG_ERROR(std::format("select_where: Error binding options: {}", error_message));
+        const char* error_message = sqlite3_errmsg(db);
+
+        LOG_ERROR(std::format(
+            "select_where: Error binding conditions: {}",
+            error_message
+        ));
+
         sqlite3_finalize(stmt);
+
         return std::unexpected(db_error{
             .sqlite_error = rc,
             .message = error_message,
@@ -777,34 +787,42 @@ db_result<std::vector<T>> select_where(
     }
 
     std::vector<T> result;
+
     while (true)
     {
-        int32_t rc = sqlite3_step(stmt);
+        rc = sqlite3_step(stmt);
 
         switch (rc)
         {
             case SQLITE_ROW:
                 result.emplace_back(read_row<T>(stmt));
                 break;
+
             case SQLITE_DONE:
                 sqlite3_finalize(stmt);
                 return result;
-                break;
+
             default:
-                const char *error_message = sqlite3_errmsg(db);
-                LOG_ERROR(std::format("select_where: Step error: {}", error_message));
+            {
+                const char* error_message = sqlite3_errmsg(db);
+
+                LOG_ERROR(std::format(
+                    "select_where: Step error: {}",
+                    error_message
+                ));
+
                 sqlite3_finalize(stmt);
+
                 return std::unexpected(db_error{
                     .sqlite_error = rc,
                     .message = error_message,
                     .sql = sql
                 });
+            }
         }
     }
-
-    sqlite3_finalize(stmt);
-    return result;
 }
+
 
 }
 

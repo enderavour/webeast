@@ -38,34 +38,37 @@ def registered_user(api, base_url):
 
 
 @pytest.fixture
-def test_product(api, base_url, auth_headers):
-    product_data = {
-        "name": "Test Product",
-        "description": "Product for automated testing",
-        "price": 99,
-        "stock": 10,
-        "category_id": 1
+def test_product(api, base_url, test_category):
+    payload = {
+        "category_id": test_category["id"],
+        "name": f"Test product {uuid.uuid4().hex[:8]}",
+        "description": "Product for testing",
+        "price": 100,
+        "stock": 10
     }
 
-    response = api.post(
+    created = api.post(
         f"{base_url}/api/products",
-        json=product_data,
-        headers=auth_headers
+        json=payload
     )
 
-    print(response.json())
+    assert created.status_code == 201, created.text
 
-    assert response.status_code == 201
+    response = api.get(f"{base_url}/api/products")
+    assert response.status_code == 200
 
-    product = response.json()
+    products = response.json()
+
+    product = next(
+        (item for item in products if item["name"] == payload["name"]),
+        None
+    )
+
+    assert product is not None 
 
     yield product
 
-    #api.delete(
-    #    f"{base_url}/api/products/{product["id"]}",
-    #    headers=auth_headers
-    #)
-
+    api.delete(f"{base_url}/api/products/{product["id"]}")
 
 
 @pytest.fixture
@@ -102,3 +105,41 @@ def auth_headers(base_url):
     return {
         "Authorization": f"{result['token_type']} {result['access_token']}"
     }
+
+
+@pytest.fixture
+def test_category(api, base_url):
+    payload = {
+        "name": f"Test category {uuid.uuid4().hex[:8]}",
+        "description": "Category for testing"
+    }
+
+    created = api.post(
+        f"{base_url}/api/categories",
+        json=payload
+    )
+
+    assert created.status_code in (200, 201), created.text
+
+    response = api.get(f"{base_url}/api/categories")
+    assert response.status_code == 200
+
+    categories = response.json()
+
+    category = next(
+        (
+            item for item in categories
+            if item["name"] == payload["name"]
+        ),
+        None
+    )
+
+    assert category is not None
+
+    yield category
+
+    deleted = api.delete(
+        f"{base_url}/api/categories/{category["id"]}"
+    )
+
+    assert deleted.status_code in (200, 204)

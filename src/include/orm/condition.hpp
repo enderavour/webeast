@@ -69,7 +69,7 @@ std::string where_clause(
 template<typename ...Conditions>
 std::string sequential_where_clause(const Conditions &...conditions)
 {
-    std::string result = "WHERE ";
+    std::string result = " WHERE ";
 
     bool first = true;
 

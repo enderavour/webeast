@@ -11,7 +11,7 @@ namespace defaults
     const conf::logging_opts LOG_OPTION = conf::logging_opts::File;
     const conf::server_type SERVER_TYPE = conf::server_type::Async;
 
-    conf::config CONFIG = conf::config(CONFIG_PATH);
+    conf::config_manager CONFIG = conf::config_manager(CONFIG_PATH);
     std::ofstream LOG_FILE_HANDLE;
 
     struct log_initializer {

@@ -1,5 +1,12 @@
 #include "models/create.hpp"
 #include "include/loadsecret.hpp"
+#include "models/carts.hpp"
+#include "models/cart_items.hpp"
+#include "models/categories.hpp"
+#include "models/order_items.hpp"
+#include "models/orders.hpp"
+#include "models/products.hpp"
+#include "models/users.hpp"
 
 void models::create_all_tables(orm::database &db)
 {

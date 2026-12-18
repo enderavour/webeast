@@ -2,7 +2,6 @@
 #define MODEL_VALIDATION_IMPL
 
 #include <nlohmann/json.hpp>
-#include <cstdint>
 #include <cstring>
 #include <vector>
 

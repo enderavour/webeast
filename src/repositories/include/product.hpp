@@ -3,6 +3,7 @@
 
 #include "../../include/orm/orm.hpp"
 #include "../../models/create.hpp"
+#include "../../models/products.hpp"
 
 class product_repository
 {

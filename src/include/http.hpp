@@ -1,7 +1,6 @@
 #ifndef HTTP_IMPL_H
 #define HTTP_IMPL_H
 
-#include <cstddef>
 #include <optional>
 #include <type_traits>
 #include <string>
@@ -51,14 +50,14 @@ requires std::is_convertible_v<T, std::string> ||
 std::is_same_v<std::decay_t<T>, nlohmann::json>
 struct request
 {
-    http_method m_Method;
-    std::string m_Path;
-    std::string m_HttpVersion;
+    http_method method;
+    std::string path;
+    std::string httpVersion;
 
-    std::map<std::string, std::string> m_Headers;
-    std::map<std::string, std::string> m_Params;
-    T m_Body;
-    std::optional<auth_context> m_authContext = std::nullopt;
+    std::map<std::string, std::string> headers;
+    std::map<std::string, std::string> params;
+    T body;
+    std::optional<auth_context> authContext = std::nullopt;
 };
 
 template<class T>

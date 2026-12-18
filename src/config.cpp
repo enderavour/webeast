@@ -3,9 +3,9 @@
 #include <print>
 #include <toml++/toml.hpp>
 
-conf::config::config() = default;
+conf::config_manager::config_manager() = default;
 
-conf::config::config(const std::filesystem::path &path)
+conf::config_manager::config_manager(const std::filesystem::path &path)
 {
     config_opts _copts;
     // Filling up default configuration settings
@@ -24,7 +24,7 @@ conf::config::config(const std::filesystem::path &path)
     read_file(path);
 }
 
-void conf::config::read_file(const std::filesystem::path &path)
+void conf::config_manager::read_file(const std::filesystem::path &path)
 {
     conf::config_opts _copts;
     try
@@ -59,7 +59,7 @@ void conf::config::read_file(const std::filesystem::path &path)
     }
 }
 
-conf::config_opts conf::config::get_config_opts() const
+conf::config_opts conf::config_manager::get_config_opts() const
 {
     return m_Copts;
 }

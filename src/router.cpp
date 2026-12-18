@@ -78,20 +78,20 @@ void rt::router::set_405_handler(rt::callback_handler &&callback)
 
 bool rt::router::dispatch(const http::request<std::string> &req, http::response_builder<std::string> &res)
 {
-    auto path_it = m_Callbacks.find(req.m_Path);
+    auto path_it = m_Callbacks.find(req.path);
     if (path_it == m_Callbacks.end())
     {
-        LOG_WARN( std::format("Dispatch: The provided path is not found: {}", req.m_Path));
+        LOG_WARN(std::format("Dispatch: The provided path is not found: {}", req.path));
         m_notFoundHandler(req, res);
         res.set_status_code(http::http_status::NotFound);
         return false;
     }
 
     auto &method_map = path_it->second;
-    auto method_it = method_map.find(req.m_Method);
+    auto method_it = method_map.find(req.method);
     if (method_it == method_map.end())
     {
-        LOG_WARN( std::format("Dispatch: The provided path is not allowed at path: {}", req.m_Path));
+        LOG_WARN(std::format("Dispatch: The provided path is not allowed at path: {}", req.path));
         m_notAllowedHandler(req, res);
         res.set_status_code(http::http_status::MethodNotAllowed);
         return false;

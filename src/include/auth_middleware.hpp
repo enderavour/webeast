@@ -27,15 +27,15 @@ public:
     template<typename Request, typename Response, typename Next>
     void operator()(Request &req, Response &resp, Next next)
     {
-        const auto &path = req.m_Path;
+        const auto &path = req.path;
 
-        if (is_public_route(req.m_Method, req.m_Path))
+        if (is_public_route(req.method, req.path))
         {
             next();
             return;
         }
 
-        auto authorization = req.m_Headers["Authorization"];
+        auto authorization = req.headers["Authorization"];
 
         if (authorization.empty() || !authorization.starts_with("Bearer "))
         {
@@ -67,7 +67,7 @@ public:
             return;
         }
 
-        req.m_authContext = auth_context{.user_id = static_cast<int32_t>(user_id.value())};
+        req.authContext = auth_context{.user_id = static_cast<int32_t>(user_id.value())};
 
         next();
     }

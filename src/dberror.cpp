@@ -15,6 +15,6 @@ void handle_db_error(http::response_builder<nlohmann::json> &response, const db_
 
     response.set_body(nlohmann::json{
         {"status", "error"},
-        {"message", "Internal server error"}
+        {"message", error.message}
     });
 }

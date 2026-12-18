@@ -372,8 +372,8 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
             auto request = http::deserialize_request(header_part);
 
             std::size_t content_length = 0;
-            auto it = request.m_Headers.find("Content-Length");
-            if (it != request.m_Headers.end())
+            auto it = request.headers.find("Content-Length");
+            if (it != request.headers.end())
                 content_length = std::stoul(it->second);
 
             std::string body = body_part;
@@ -385,12 +385,12 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                 body.append(tmp.data(), tmp.size());
             }
 
-            request.m_Body = std::move(body);
+            request.body = std::move(body);
 
             buffer.consume((pos + 4) + body.size());
 
             boost::smatch _match;
-            auto handler_pair = m_Router.get_handler(request.m_Path, request.m_Method, _match);
+            auto handler_pair = m_Router.get_handler(request.path, request.method, _match);
 
             bool final_handler_called = false;
 
@@ -412,14 +412,14 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                 {
                     auto h = std::get<rt::json_callback_handler>(handler_pair.second);
 
-                    auto j_body = json::parse(request.m_Body);
+                    auto j_body = json::parse(request.body);
 
                     http::request<json> j_request{
-                        request.m_Method,
-                        request.m_Path,
-                        request.m_HttpVersion,
-                        request.m_Headers,
-                        request.m_Params,
+                        request.method,
+                        request.path,
+                        request.httpVersion,
+                        request.headers,
+                        request.params,
                         j_body
                     };
 
@@ -429,14 +429,14 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                 {
                     auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
 
-                    auto j_body = json::parse(request.m_Body);
+                    auto j_body = json::parse(request.body);
 
                     http::request<json> j_request{
-                        request.m_Method,
-                        request.m_Path,
-                        request.m_HttpVersion,
-                        request.m_Headers,
-                        request.m_Params,
+                        request.method,
+                        request.path,
+                        request.httpVersion,
+                        request.headers,
+                        request.params,
                         j_body
                     };
 
@@ -508,8 +508,8 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                 }
             }
 
-            auto it_conn = request.m_Headers.find("Connection");
-            if (it_conn != request.m_Headers.end() && it_conn->second == "close")
+            auto it_conn = request.headers.find("Connection");
+            if (it_conn != request.headers.end() && it_conn->second == "close")
             {
                 LOG_INFO("Client closed the connection");
                 break;
@@ -554,9 +554,7 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
             std::string header_part = data.substr(0, pos + 4);
             std::string body_part = data.substr(pos + 4);
 
-            LOG_INFO("1. Before deserialize_request");
             auto request = http::deserialize_request(header_part);
-            LOG_INFO("2. After deserialize_request");
 
             const auto parse_json_body = [](const std::string& body) -> json
             {
@@ -567,8 +565,8 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
             };
 
             std::size_t content_length = 0;
-            auto it = request.m_Headers.find("Content-Length");
-            if (it != request.m_Headers.end())
+            auto it = request.headers.find("Content-Length");
+            if (it != request.headers.end())
                 content_length = std::stoul(it->second);
 
             std::string body = body_part;
@@ -580,14 +578,12 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 body.append(tmp.data(), n);
             }
 
-            request.m_Body = std::move(body);
+            request.body = std::move(body);
 
             buffer.consume(buffer.size());
 
-            LOG_INFO("3. Before get_handler");
             boost::smatch _match;
-            auto handler_pair = m_Router.get_handler(request.m_Path, request.m_Method, _match);
-            LOG_INFO("4. After get_handler");
+            auto handler_pair = m_Router.get_handler(request.path, request.method, _match);
 
             std::function<void()> final_handler = [&]()
             {
@@ -605,18 +601,18 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 {
                     auto h = std::get<rt::json_callback_handler>(handler_pair.second);
 
-                    auto j_body = parse_json_body(request.m_Body);
+                    auto j_body = parse_json_body(request.body);
 
                     http::request<json> j_request{
-                        request.m_Method,
-                        request.m_Path,
-                        request.m_HttpVersion,
-                        request.m_Headers,
-                        request.m_Params,
+                        request.method,
+                        request.path,
+                        request.httpVersion,
+                        request.headers,
+                        request.params,
                         j_body
                     };
 
-                    j_request.m_authContext = request.m_authContext;
+                    j_request.authContext = request.authContext;
 
                     h(j_request, j_response);
                 }
@@ -624,21 +620,19 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 {
                     auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
 
-                    LOG_INFO("Before parse_json_body");
-                    auto j_body = parse_json_body(request.m_Body);
+                    auto j_body = parse_json_body(request.body);
 
                     http::request<json> j_request{
-                        request.m_Method,
-                        request.m_Path,
-                        request.m_HttpVersion,
-                        request.m_Headers,
-                        request.m_Params,
+                        request.method,
+                        request.path,
+                        request.httpVersion,
+                        request.headers,
+                        request.params,
                         j_body
                     };
 
-                    j_request.m_authContext = request.m_authContext;
+                    j_request.authContext = request.authContext;
 
-                    LOG_INFO("After parse_json_body");
 
                     h(j_request, j_response, _match);
                 }
@@ -659,9 +653,7 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 }
             };
 
-            LOG_INFO("5. Before middleware");
             next();
-            LOG_INFO("6. After middleware");
 
             const bool is_json_handler = handler_pair.first == 2 || handler_pair.first == 3;
 
@@ -675,7 +667,6 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 j_response.set_header("Connection", "keep-alive");
 
                 response_payload = serialize_response(j_response);
-                LOG_INFO("7. Before serialize_response");
             }
             else
             {
@@ -700,8 +691,8 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
                 }
             }
 
-            auto it_conn = request.m_Headers.find("Connection");
-            if (it_conn != request.m_Headers.end() && it_conn->second == "close")
+            auto it_conn = request.headers.find("Connection");
+            if (it_conn != request.headers.end() && it_conn->second == "close")
             {
                 LOG_INFO("Client closed the connection");
                 break;

@@ -119,9 +119,9 @@ http::request<std::string> http::deserialize_request(const std::string &source)
 
     http::request<std::string> rq{};
 
-    rq.m_Method = convert_method(method);
-    rq.m_Path = path;
-    rq.m_HttpVersion = http;
+    rq.method = convert_method(method);
+    rq.path = path;
+    rq.httpVersion = http;
 
     std::string header;
     while (std::getline(stream, header))
@@ -142,7 +142,7 @@ http::request<std::string> http::deserialize_request(const std::string &source)
             value.erase(0, value.find_first_not_of(" "));
             value.erase(value.find_last_not_of(" ") + 1);
 
-            rq.m_Headers[key] = value;
+            rq.headers[key] = value;
         }
     }
     return rq;

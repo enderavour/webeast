@@ -1,4 +1,5 @@
 #include "include/product.hpp"
+#include "../models/products.hpp"
 #include <optional>
 
 product_repository::product_repository(orm::database &db): m_db(db) {}

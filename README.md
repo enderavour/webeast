@@ -31,6 +31,7 @@
 - Implemented POST webpoints 
 - Implemented and tested all HTTP endpoints for products and categories models 
 - Fixed template errors, the program is compileable
+- Added unit testing of HTTP API endpoints using Pytest, corrected code namings and assured that all unit tests are completed. 
 
 ### TODO
 - Cleanup the code

@@ -29,11 +29,11 @@ struct config_opts
     server_type server;
 };
 
-class config
+class config_manager
 {
 public:
-    config();
-    config(const std::filesystem::path &path);
+    config_manager();
+    config_manager(const std::filesystem::path &path);
     void read_file(const std::filesystem::path &path);
     config_opts get_config_opts() const;
 private:

@@ -1,4 +1,5 @@
 #include "include/product.hpp"
+#include "../models/products.hpp"
 #include <limits>
 
 product_service::product_service(orm::database &db): m_repository(db) {}
