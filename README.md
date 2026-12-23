@@ -126,7 +126,7 @@ server_type = "async"
 | db_path          | Path to the SQLite databse file.                |
 | log_file         | Path to the log file.                           |
 | log_type         | Logging destination: stdout or file.            |
-| server_type      | Connection handling mode: sync or async.        |
+| server_type      | Connection handling mode: threading or async.   |
 
 ## Path handling 
 All configured paths are relative to the location of Webeast executable, not the current working directory. 
