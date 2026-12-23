@@ -136,14 +136,14 @@ rt::handler_return_t rt::router::get_handler(
         auto method_it = method_map.find(method);
 
         if (method_it != method_map.end())
-            return {0, method_it->second};
+            return {rt::HandlerType::STATIC_CALLBACK_HANDLER, method_it->second};
     }
 
     // 2. Static JSON routes
     for (const auto& route : m_JsonRoutes)
     {
         if (route.path == path && route.method == json_method)
-            return {2, route.handler};
+            return {rt::HandlerType::JSON_CALLBACK_HANDLER, route.handler};
     }
 
     // 3. Dynamic regular routes
@@ -157,7 +157,7 @@ rt::handler_return_t rt::router::get_handler(
         if (boost::regex_match(path, match, route.pattern))
         {
             out_match = match;
-            return {1, route.handler};
+            return {rt::HandlerType::DYNAMIC_CALLBACK_HANDLER, route.handler};
         }
     }
 
@@ -172,7 +172,7 @@ rt::handler_return_t rt::router::get_handler(
         if (boost::regex_match(path, match, route.pattern))
         {
             out_match = match;
-            return {3, route.handler};
+            return {rt::HandlerType::JSON_DYNAMIC_CALLBACK_HANDLER, route.handler};
         }
     }
 
@@ -181,7 +181,7 @@ rt::handler_return_t rt::router::get_handler(
         std::format("Dispatch: The provided path is not found: {}", path)
     );
 
-    return {0, m_notFoundHandler};
+    return {rt::HandlerType::STATIC_CALLBACK_HANDLER, m_notFoundHandler};
 }
 
 

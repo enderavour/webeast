@@ -114,8 +114,9 @@ http::request<std::string> http::deserialize_request(const std::string &source)
     std::string method, path, http;
     stream >> method >> path >> http;
 
-    std::string _dummy;
-    std::getline(stream, _dummy);
+    std::string _placeholder;
+    std::getline(stream, _placeholder);
+    static_cast<void>(_placeholder);
 
     http::request<std::string> rq{};
 

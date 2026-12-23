@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <utility>
 #include <exception>
+#include <algorithm>
 #include <boost/core/verbose_terminate_handler.hpp>
 
 using boost::asio::ip::make_address;
@@ -287,7 +288,7 @@ void sv::server::head(const std::string &path, rt::json_dynamic_callback_handler
     ));
 }
 
-void sv::server::run_sync()
+void sv::server::run_threaded()
 {
     while (true)
     {
@@ -296,10 +297,11 @@ void sv::server::run_sync()
 
         LOG_INFO("Accepted new client");
 
-        if (m_Pool.active_tasks_count() + 1 >= defaults::CLIENTS_MAX_CAPACITY)
+        if (m_Pool.active_tasks_count() >= CONFIG_OPTS.clients_capacity)
         {
             LOG_ERROR("Thread pool capacity exceded. Closing connection.");
             socket->close();
+            continue;
         }
 
         m_Pool.add_task([this, socket = std::move(socket)]() {
@@ -341,6 +343,9 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
         boost::asio::streambuf buffer;
         while (true)
         {
+            response.reset();
+            j_response.reset();
+
             boost::system::error_code ec;
             boost::asio::read_until(*socket, buffer, "\r\n\r\n", ec);
 
@@ -371,23 +376,39 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
 
             auto request = http::deserialize_request(header_part);
 
+            const auto parse_json_body = [](const std::string &body) -> json 
+            {
+                if (body.empty())
+                {
+                    return json::object();
+                }
+
+                return json::parse(body);
+            };
+
             std::size_t content_length = 0;
             auto it = request.headers.find("Content-Length");
             if (it != request.headers.end())
                 content_length = std::stoul(it->second);
 
-            std::string body = body_part;
+            const std::size_t buffered_body_size = std::min(body_part.size(), content_length);
+
+            std::string body = body_part.substr(0, buffered_body_size);
+
+            const std::size_t consumed = pos + 4 + buffered_body_size;
+            buffer.consume(consumed);
 
             if (body.size() < content_length)
             {
-                std::vector<char> tmp(content_length - body.size());
-                boost::asio::read(*socket, boost::asio::buffer(tmp));
-                body.append(tmp.data(), tmp.size());
+                const std::size_t remaining = content_length - body.size();
+                const std::size_t old_size = body.size();
+
+                body.resize(content_length);
+
+                boost::asio::read(*socket, boost::asio::buffer(body.data() + old_size, remaining));
             }
 
             request.body = std::move(body);
-
-            buffer.consume((pos + 4) + body.size());
 
             boost::smatch _match;
             auto handler_pair = m_Router.get_handler(request.path, request.method, _match);
@@ -398,49 +419,61 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
             {
                 final_handler_called = true;
 
-                if (handler_pair.first == 0)
+                switch (handler_pair.first)
                 {
-                    auto h = std::get<rt::callback_handler>(handler_pair.second);
-                    h(request, response);
-                }
-                else if (handler_pair.first == 1)
-                {
-                    auto h = std::get<rt::dynamic_callback_handler>(handler_pair.second);
-                    h(request, response, _match);
-                }
-                else if (handler_pair.first == 2)
-                {
-                    auto h = std::get<rt::json_callback_handler>(handler_pair.second);
+                    case rt::HandlerType::STATIC_CALLBACK_HANDLER: 
+                    {
+                        auto h = std::get<rt::callback_handler>(handler_pair.second);
+                        h(request, response);
+                    }
+                    break;
+                    case rt::HandlerType::DYNAMIC_CALLBACK_HANDLER: 
+                    {
+                        auto h = std::get<rt::dynamic_callback_handler>(handler_pair.second);
+                        h(request, response, _match);   
+                    }
+                    break;
+                    case rt::HandlerType::JSON_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::json_callback_handler>(handler_pair.second);
 
-                    auto j_body = json::parse(request.body);
+                        auto j_body = parse_json_body(request.body);
 
-                    http::request<json> j_request{
-                        request.method,
-                        request.path,
-                        request.httpVersion,
-                        request.headers,
-                        request.params,
-                        j_body
-                    };
+                        http::request<json> j_request{
+                            request.method,
+                            request.path,
+                            request.httpVersion,
+                            request.headers,
+                            request.params,
+                            j_body
+                        };
 
-                    h(j_request, j_response);
-                }
-                else if (handler_pair.first == 3)
-                {
-                    auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
+                        j_request.authContext = request.authContext;
 
-                    auto j_body = json::parse(request.body);
+                        h(j_request, j_response);
+                    }
+                    break;
+                    case rt::HandlerType::JSON_DYNAMIC_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
 
-                    http::request<json> j_request{
-                        request.method,
-                        request.path,
-                        request.httpVersion,
-                        request.headers,
-                        request.params,
-                        j_body
-                    };
+                        auto j_body = parse_json_body(request.body);
 
-                    h(j_request, j_response, _match);
+                        http::request<json> j_request{
+                            request.method,
+                            request.path,
+                            request.httpVersion,
+                            request.headers,
+                            request.params,
+                            j_body
+                        };
+
+                        j_request.authContext = request.authContext;
+
+                        h(j_request, j_response, _match);
+                    }
+                    break;
+
                 }
             };
 
@@ -450,31 +483,28 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
             {
                 if (i < m_Middlewares.size())
                 {
-                    LOG_INFO(std::format("Executing middleware #{}", i));
 
                     auto &mw = m_Middlewares[i++];
                     mw(request, response, next);
 
-                    LOG_INFO("Middleware completed");
                 }
                 else
                 {
-                    LOG_INFO("Executing final_handler");
                     final_handler();
-                    LOG_INFO("Final handler completed");
                 }
             };
 
             next();
 
-            const bool is_json_handler = handler_pair.first == 2 || handler_pair.first == 3;
+            const bool is_json_handler = handler_pair.first == rt::HandlerType::JSON_CALLBACK_HANDLER || 
+            handler_pair.first == rt::HandlerType::JSON_DYNAMIC_CALLBACK_HANDLER;
 
             std::string response_payload;
 
             if (!final_handler_called)
             {
                 response.set_header("Content-Length", std::to_string(response.get_body().size()));
-                response.set_header("Connection", "keep-alive");
+                response.set_header("Connection", "close");
 
                 response_payload = serialize_response(response);
             }
@@ -483,22 +513,26 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                 const std::string body = j_response.get_body().dump();
 
                 j_response.set_header("Content-Length", std::to_string(body.size()));
-                j_response.set_header("Connection", "keep-alive");
+
+                j_response.set_header("Connection", "close");
 
                 response_payload = serialize_response(j_response);
             }
-            else
+            else    
             {
                 response.set_header("Content-Length", std::to_string(response.get_body().size()));
-                response.set_header("Connection", "keep-alive");
+
+                response.set_header("Connection", "close");
 
                 response_payload = serialize_response(response);
             }
 
-            boost::asio::write(*socket, boost::asio::buffer(response_payload));
-            if (ec)
+            boost::system::error_code write_ec;
+            boost::asio::write(*socket, boost::asio::buffer(response_payload), write_ec);
+
+            if (write_ec)
             {
-                if (ec == boost::asio::error::connection_reset)
+                if (write_ec == boost::asio::error::connection_reset)
                     LOG_INFO("Client resetted the connection");
                 else
                 {
@@ -507,7 +541,6 @@ void sv::server::process_connection(std::shared_ptr<tcp::socket> socket)
                     ));
                 }
             }
-
             auto it_conn = request.headers.find("Connection");
             if (it_conn != request.headers.end() && it_conn->second == "close")
             {
@@ -587,54 +620,61 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
 
             std::function<void()> final_handler = [&]()
             {
-                if (handler_pair.first == 0)
+                switch (handler_pair.first)
                 {
-                    auto h = std::get<rt::callback_handler>(handler_pair.second);
-                    h(request, response);
-                }
-                else if (handler_pair.first == 1)
-                {
-                    auto h = std::get<rt::dynamic_callback_handler>(handler_pair.second);
-                    h(request, response, _match);
-                }
-                else if (handler_pair.first == 2)
-                {
-                    auto h = std::get<rt::json_callback_handler>(handler_pair.second);
+                    case rt::HandlerType::STATIC_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::callback_handler>(handler_pair.second);
+                        h(request, response);
+                    }
+                    break;
+                    case rt::HandlerType::DYNAMIC_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::dynamic_callback_handler>(handler_pair.second);
+                        h(request, response, _match);
+                    }
+                    break;
+                    case rt::HandlerType::JSON_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::json_callback_handler>(handler_pair.second);
 
-                    auto j_body = parse_json_body(request.body);
+                        auto j_body = parse_json_body(request.body);
 
-                    http::request<json> j_request{
-                        request.method,
-                        request.path,
-                        request.httpVersion,
-                        request.headers,
-                        request.params,
-                        j_body
-                    };
+                        http::request<json> j_request{
+                            request.method,
+                            request.path,
+                            request.httpVersion,
+                            request.headers,
+                            request.params,
+                            j_body
+                        };
 
-                    j_request.authContext = request.authContext;
+                        j_request.authContext = request.authContext;
 
-                    h(j_request, j_response);
-                }
-                else if (handler_pair.first == 3)
-                {
-                    auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
+                        h(j_request, j_response);
+                    }
+                    break;
+                    case rt::HandlerType::JSON_DYNAMIC_CALLBACK_HANDLER:
+                    {
+                        auto h = std::get<rt::json_dynamic_callback_handler>(handler_pair.second);
 
-                    auto j_body = parse_json_body(request.body);
+                        auto j_body = parse_json_body(request.body);
 
-                    http::request<json> j_request{
-                        request.method,
-                        request.path,
-                        request.httpVersion,
-                        request.headers,
-                        request.params,
-                        j_body
-                    };
+                        http::request<json> j_request{
+                            request.method,
+                            request.path,
+                            request.httpVersion,
+                            request.headers,
+                            request.params,
+                            j_body
+                        };
 
-                    j_request.authContext = request.authContext;
+                        j_request.authContext = request.authContext;
 
 
-                    h(j_request, j_response, _match);
+                        h(j_request, j_response, _match);
+                    }
+                    break;
                 }
             };
 
@@ -655,7 +695,8 @@ boost::asio::awaitable<void> sv::server::process_connection_async(std::shared_pt
 
             next();
 
-            const bool is_json_handler = handler_pair.first == 2 || handler_pair.first == 3;
+            const bool is_json_handler = handler_pair.first == rt::HandlerType::JSON_CALLBACK_HANDLER || 
+            handler_pair.first == rt::HandlerType::JSON_DYNAMIC_CALLBACK_HANDLER;
 
             std::string response_payload;
 
@@ -710,9 +751,9 @@ void sv::server::start()
 {
     LOG_INFO("Server is running at 127.0.0.1:8080");
 
-    if (CONFIG_OPTS.server == conf::server_type::Sync)
+    if (CONFIG_OPTS.server == conf::server_type::Threaded)
     {
-        run_sync();
+        run_threaded();
     }
     else if (CONFIG_OPTS.server == conf::server_type::Async)
     {

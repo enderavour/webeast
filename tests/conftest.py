@@ -108,7 +108,7 @@ def auth_headers(base_url):
 
 
 @pytest.fixture
-def test_category(api, base_url):
+def test_category(api, base_url, auth_headers):
     payload = {
         "name": f"Test category {uuid.uuid4().hex[:8]}",
         "description": "Category for testing"
@@ -139,7 +139,11 @@ def test_category(api, base_url):
     yield category
 
     deleted = api.delete(
-        f"{base_url}/api/categories/{category["id"]}"
+        f"{base_url}/api/categories/{category["id"]}",
+        headers=auth_headers
     )
+
+    print("CATEGORY DELETE:", deleted.status_code, deleted.text)
+    assert deleted.status_code in (200, 204), deleted.text
 
     assert deleted.status_code in (200, 204)

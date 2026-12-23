@@ -15,7 +15,7 @@ enum class logging_opts
 
 enum class server_type
 {
-    Sync,
+    Threaded,
     Async
 };
 

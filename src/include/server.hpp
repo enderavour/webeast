@@ -70,7 +70,7 @@ private:
     std::vector<middleware_t> m_Middlewares;
     void process_connection(std::shared_ptr<tcp::socket> socket);
     boost::asio::awaitable<void> process_connection_async(std::shared_ptr<tcp::socket> socket);
-    void run_sync();
+    void run_threaded();
     boost::asio::awaitable<void> run_async();
 };
 

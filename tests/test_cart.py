@@ -9,8 +9,6 @@ def test_get_cart_not_found(api, base_url, auth_headers):
 
 
 def test_get_cart_with_items(api, base_url, auth_headers, test_product):
-    print("AUTH HEADERS", auth_headers)
-
     add_response = api.post(
         f"{base_url}/api/cart/items",
         json={
@@ -19,9 +17,6 @@ def test_get_cart_with_items(api, base_url, auth_headers, test_product):
         },
         headers=auth_headers
     )
-
-    print("POST STATUS: ", add_response.status_code)
-    print("POST BODY: ", add_response.text)
 
     assert add_response.status_code == 201
 
@@ -43,6 +38,13 @@ def test_get_cart_with_items(api, base_url, auth_headers, test_product):
 
     assert item["product_id"] == test_product["id"]
     assert item["quantity"] == 2
+
+    clear_response = api.delete(
+        f"{base_url}/api/cart",
+        headers=auth_headers
+    )
+
+    assert clear_response.status_code in (200, 204), clear_response.text
 
 
 def test_clear_cart(api, base_url, auth_headers, test_product):

@@ -2,7 +2,7 @@
 
 [config]
 clients_capacity = 20
-static_dir_path = "../static"
+static_dir_path = "../static" # Currently not used
 db_path = "../db/user.sqlite3"
 log_file = "../log/webeast.log"
 log_type = "file"

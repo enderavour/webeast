@@ -42,8 +42,16 @@ struct json_dynamic_route
     json_dynamic_callback_handler handler;
 };
 
+enum class HandlerType: int32_t 
+{
+    STATIC_CALLBACK_HANDLER = 0,
+    DYNAMIC_CALLBACK_HANDLER = 1,
+    JSON_CALLBACK_HANDLER = 2,
+    JSON_DYNAMIC_CALLBACK_HANDLER = 3
+};
+
 using handler_return_t = std::pair<
-    int32_t,
+    HandlerType,
     std::variant<
         rt::callback_handler, rt::dynamic_callback_handler,
         rt::json_callback_handler, rt::json_dynamic_callback_handler

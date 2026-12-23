@@ -8,7 +8,7 @@ conf::config_manager::config_manager() = default;
 conf::config_manager::config_manager(const std::filesystem::path &path)
 {
     config_opts _copts;
-    // Filling up default configuration settings
+    // Loading default configuration settings
     if (!std::filesystem::exists(path))
     {
         _copts.clients_capacity = defaults::CLIENTS_MAX_CAPACITY;
@@ -45,8 +45,8 @@ void conf::config_manager::read_file(const std::filesystem::path &path)
 
         auto server_t = tbl["config"]["server_type"].as_string()->get();
 
-        if (server_t == "sync")
-            _copts.server = conf::server_type::Sync;
+        if (server_t == "threaded")
+            _copts.server = conf::server_type::Threaded;
         else if (server_t == "async")
             _copts.server = conf::server_type::Async;
 

@@ -58,6 +58,7 @@ public:
         {
             LOG_ERROR("Auhtorization token is invalid or expired");
             resp.set_status_code(http::http_status::Unauthorized);
+            resp.set_header("Content-Type", "application/json");
             resp.set_body(nlohmann::json{
                 {"error", {
                     {"code", "INVALID_TOKEN"},

@@ -37,11 +37,11 @@ int32_t main()
     orm::database db(defaults::DB_PATH);
     models::create_all_tables(db); 
 
-    product_service prod_service(db);
-    category_service categ_service(db);
-    carts_service cservice(db);
-    cart_items_service citems_service(db);
-    user_service uservice(db);
+    product_service _product_service(db);
+    category_service _categ_service(db);
+    carts_service _cart_service(db);
+    cart_items_service _cart_items_service(db);
+    user_service _user_service(db);
 
     dotenv denv("../.env");
     const std::string jwt_secret = denv.get("JWT_SECRET", "");
@@ -61,7 +61,7 @@ int32_t main()
     jwt_service jwt(jwt_secret);
     auth_middleware auth(jwt);
 
-    auto existing_categories = categ_service.get_all();
+    auto existing_categories = _categ_service.get_all();
 
     if (!existing_categories)
     {
@@ -73,7 +73,7 @@ int32_t main()
     {
         for (const categories &category: generate_mock_categories())
         {
-            auto result = categ_service.create(category);
+            auto result = _categ_service.create(category);
 
             if (!result)
             {
@@ -102,7 +102,7 @@ int32_t main()
     server.use(auth_middleware{auth});
 
     // Login
-    server.post("/api/auth/login", [&uservice, &jwt](
+    server.post("/api/auth/login", [&_user_service, &jwt](
         const http::request<nlohmann::json>& request,
         http::response_builder<nlohmann::json>& response
     ){
@@ -121,7 +121,7 @@ int32_t main()
             return;
         }
 
-        auto user_result = uservice.get_by_email(
+        auto user_result = _user_service.get_by_email(
             body["email"].get<std::string>()
         );
 
@@ -168,7 +168,7 @@ int32_t main()
     });
 
     // Register
-    server.post("/api/auth/register", [&uservice](
+    server.post("/api/auth/register", [&_user_service](
         const http::request<nlohmann::json>& request,
         http::response_builder<nlohmann::json>& response
     ) {
@@ -205,7 +205,7 @@ int32_t main()
             return;
         }
 
-        auto existing_user = uservice.get_by_email(email);
+        auto existing_user = _user_service.get_by_email(email);
 
         if (!existing_user)
         {
@@ -230,7 +230,7 @@ int32_t main()
         user.last_name = last_name;
         user.role = static_cast<int32_t>(users_roles::User);
 
-        auto creation_status = uservice.create(user);
+        auto creation_status = _user_service.create(user);
         if (!creation_status)
         {
             handle_db_error(response, creation_status.error());
@@ -247,12 +247,12 @@ int32_t main()
 
     // Products
     server.get("/api/products",
-        [&prod_service](
+        [&_product_service](
             const http::request<nlohmann::json>& request,
             http::response_builder<nlohmann::json>& response
         )
         {
-            auto products = prod_service.get_all();
+            auto products = _product_service.get_all();
 
             if (!products)
             {
@@ -279,7 +279,7 @@ int32_t main()
             response.set_body(result);
         }
     );
-    server._delete("/api/products/{}", [&prod_service](
+    server._delete("/api/products/{}", [&_product_service](
         const http::request<nlohmann::json>& request,
         http::response_builder<nlohmann::json>& response,
         boost::smatch& _match
@@ -312,7 +312,7 @@ int32_t main()
             return;
         }
 
-        auto existing_product = prod_service.get_by_id(id);
+        auto existing_product = _product_service.get_by_id(id);
 
         if (!existing_product)
         {
@@ -330,7 +330,7 @@ int32_t main()
             return;
         }
 
-        auto remove_status = prod_service.remove(id);
+        auto remove_status = _product_service.remove(id);
 
         if (!remove_status)
         {
@@ -345,7 +345,7 @@ int32_t main()
         });
     });
     server.get("/api/products/{}",
-        [&prod_service](
+        [&_product_service](
             const http::request<nlohmann::json>& request,
             http::response_builder<nlohmann::json>& response,
             boost::smatch &_match
@@ -358,7 +358,13 @@ int32_t main()
                 const std::string id_str = dynamic_get_match(_match, 1);
                 std::size_t parsed = 0;
 
-                product_id = std::stoi(id_str, &parsed);
+                try 
+                {
+                    product_id = std::stoi(id_str, &parsed);
+                } catch (const std::exception &e)
+                {
+                    LOG_ERROR(std::format("Exception raised: {}", e.what()));
+                }
 
                 if (parsed != id_str.size() || product_id <= 0)
                     throw std::invalid_argument("Invalid product ID");
@@ -374,7 +380,7 @@ int32_t main()
                 return;
             }
 
-            auto product = prod_service.get_by_id(product_id);
+            auto product = _product_service.get_by_id(product_id);
 
             if (!product)
             {
@@ -406,7 +412,7 @@ int32_t main()
         }
     );
     server.put("/api/products/{}",
-        [&prod_service](
+        [&_product_service](
             const http::request<nlohmann::json>& request,
             http::response_builder<nlohmann::json>& response,
             boost::smatch& _match
@@ -439,7 +445,7 @@ int32_t main()
             {
                 const auto& body = request.body;
 
-                auto existing_product = prod_service.get_by_id(product_id);
+                auto existing_product = _product_service.get_by_id(product_id);
 
                 if (!existing_product)
                 {
@@ -482,7 +488,7 @@ int32_t main()
                     body.at("stock").get<int32_t>()
                 };
 
-                auto update_status = prod_service.update(product_id, updated_product);
+                auto update_status = _product_service.update(product_id, updated_product);
 
                 if (!update_status)
                 {
@@ -508,7 +514,7 @@ int32_t main()
             }
         }
     );
-    server.post("/api/products", [&prod_service](
+    server.post("/api/products", [&_product_service](
         const http::request<nlohmann::json>& request,
         http::response_builder<nlohmann::json>& response
     )
@@ -542,7 +548,7 @@ int32_t main()
                 body.at("stock").get<int32_t>()
             };
 
-            auto product_service = prod_service.create(product);
+            auto product_service = _product_service.create(product);
 
             if (!product_service)
             {
@@ -570,12 +576,12 @@ int32_t main()
     // -------------------------------
 
     // Categories
-    server.get("/api/categories", [&categ_service](
+    server.get("/api/categories", [&_categ_service](
         const http::request<nlohmann::json> &request,
         http::response_builder<nlohmann::json> &response
     )
     {
-        auto categories = categ_service.get_all();
+        auto categories = _categ_service.get_all();
 
         if (!categories)
         {
@@ -604,7 +610,7 @@ int32_t main()
         response.set_body(resulting_array);
         response.set_header("Content-Type", "application/json");
     });
-    server.post("/api/categories", [&categ_service](
+    server.post("/api/categories", [&_categ_service](
         const http::request<nlohmann::json> &request,
         http::response_builder<nlohmann::json> &response
     )
@@ -642,7 +648,7 @@ int32_t main()
 
         categories new_category{0, name, description};
 
-        auto result = categ_service.create(new_category);
+        auto result = _categ_service.create(new_category);
 
         if (!result)
         {
@@ -656,7 +662,7 @@ int32_t main()
             {"message", "Category was successfully created."}
         });
     }); 
-    server.get("/api/categories/{}", [&categ_service](
+    server.get("/api/categories/{}", [&_categ_service](
         const http::request<nlohmann::json> &request,
         http::response_builder<nlohmann::json> &response,
         boost::smatch &_smatch
@@ -685,7 +691,7 @@ int32_t main()
             return;
         }
 
-        auto selected_category = categ_service.get_by_id(category_id);
+        auto selected_category = _categ_service.get_by_id(category_id);
 
         if (!selected_category)
         {
@@ -714,7 +720,7 @@ int32_t main()
             {"description", category.description}
         });
     });
-    server._delete("/api/categories/{}", [&categ_service](
+    server._delete("/api/categories/{}", [&_categ_service](
        const http::request<nlohmann::json> &request,
        http::response_builder<nlohmann::json> &response,
        boost::smatch &_match
@@ -743,7 +749,7 @@ int32_t main()
             return;
         }
 
-        auto existing_category = categ_service.get_by_id(id);
+        auto existing_category = _categ_service.get_by_id(id);
 
         if (!existing_category)
         {
@@ -761,7 +767,7 @@ int32_t main()
             return;
         }
 
-        auto remove_status = categ_service.remove(id);
+        auto remove_status = _categ_service.remove(id);
 
         if (!remove_status)
         {
@@ -775,7 +781,7 @@ int32_t main()
             {"message", "Category was successfully removed."}
         });
     });
-    server.put("/api/categories/{}", [&categ_service](
+    server.put("/api/categories/{}", [&_categ_service](
        const http::request<nlohmann::json> &request,
        http::response_builder<nlohmann::json> &response,
        boost::smatch &_match
@@ -830,7 +836,7 @@ int32_t main()
                 return;
             }
 
-            auto existing_category = categ_service.get_by_id(id);
+            auto existing_category = _categ_service.get_by_id(id);
 
             if (!existing_category)
             {
@@ -850,7 +856,7 @@ int32_t main()
 
             categories category{id, name, description};
 
-            auto update_status = categ_service.update(id, category);
+            auto update_status = _categ_service.update(id, category);
 
             if (!update_status)
             {
@@ -873,7 +879,7 @@ int32_t main()
             });
         }
     });
-    server.get("/api/cart", [&cservice, &citems_service](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response){
+    server.get("/api/cart", [&_cart_service, &_cart_items_service](const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response){
         if (!request.authContext)
         {
             response.set_status_code(http::http_status::Unauthorized);
@@ -884,7 +890,7 @@ int32_t main()
 
         LOG_INFO(std::format("Authenticated user: {}", user_id));
 
-        auto cart = cservice.get_by_user_id(user_id);
+        auto cart = _cart_service.get_by_user_id(user_id);
 
         if (!cart)
         {
@@ -902,7 +908,7 @@ int32_t main()
             return;
         }
 
-        auto items = citems_service.get_by_cart_id((*cart)->id);
+        auto items = _cart_items_service.get_by_cart_id((*cart)->id);
 
         if (!items)
         {
@@ -934,7 +940,7 @@ int32_t main()
         response.set_body(ret_json);
     });
     server.put("/api/cart/items/{}", 
-        [&cservice, &citems_service](
+        [&_cart_service, &_cart_items_service](
             const http::request<nlohmann::json> &request, http::response_builder<nlohmann::json> &response,
             boost::smatch &_match
         ){
@@ -950,7 +956,7 @@ int32_t main()
 
         const int32_t user_id = request.authContext->user_id;
 
-        auto cart = cservice.get_by_user_id(user_id);
+        auto cart = _cart_service.get_by_user_id(user_id);
 
         if (!cart)
         {
@@ -990,7 +996,7 @@ int32_t main()
             return;
         }
 
-        auto cart_item = citems_service.get_by_id(item_id);
+        auto cart_item = _cart_items_service.get_by_id(item_id);
 
         if (!cart_item)
         {
@@ -1044,7 +1050,7 @@ int32_t main()
             return;
         }
 
-        db_status update_status = citems_service.update_quantity((*cart_item)->id, quantity);
+        db_status update_status = _cart_items_service.update_quantity((*cart_item)->id, quantity);
 
         if (!update_status)
         {
@@ -1058,7 +1064,7 @@ int32_t main()
             {"message", "Update completed successfully"}
         });
     });
-    server.post("/api/cart/items", [&prod_service, &cservice, &citems_service](
+    server.post("/api/cart/items", [&_product_service, &_cart_service, &_cart_items_service](
         const http::request<nlohmann::json> &request, 
         http::response_builder<nlohmann::json> &response)
     {
@@ -1091,7 +1097,7 @@ int32_t main()
         const int32_t product_id = request.body["product_id"];
         const int32_t quantity = request.body["quantity"];
 
-        auto product = prod_service.get_by_id(product_id);
+        auto product = _product_service.get_by_id(product_id);
 
         if (!product)
         {
@@ -1109,7 +1115,7 @@ int32_t main()
             return;
         }
 
-        auto cart = cservice.get_by_user_id(user_id);
+        auto cart = _cart_service.get_by_user_id(user_id);
 
         if (!cart)
         {
@@ -1124,7 +1130,7 @@ int32_t main()
                 .user_id = user_id
             };
 
-            auto creation_status = cservice.create(new_cart);
+            auto creation_status = _cart_service.create(new_cart);
 
             if (!creation_status)
             {
@@ -1132,7 +1138,7 @@ int32_t main()
                 return;
             }
 
-            cart = cservice.get_by_user_id(user_id);
+            cart = _cart_service.get_by_user_id(user_id);
 
             if (!cart)
             {
@@ -1151,7 +1157,7 @@ int32_t main()
             }
         }
 
-        auto existing_item = citems_service.get_by_cart_and_product((*cart)->id, product_id);
+        auto existing_item = _cart_items_service.get_by_cart_and_product((*cart)->id, product_id);
 
         if (!existing_item)
         {
@@ -1171,7 +1177,7 @@ int32_t main()
                 return;
             }
 
-            auto update_status = citems_service.update_quantity(
+            auto update_status = _cart_items_service.update_quantity(
                 (*existing_item)->id, 
                 (*existing_item)->quantity + quantity
             );
@@ -1191,7 +1197,7 @@ int32_t main()
                 .quantity = quantity
             };
 
-            auto creation_status = citems_service.create(item);
+            auto creation_status = _cart_items_service.create(item);
 
             if (!creation_status)
             {
@@ -1207,7 +1213,7 @@ int32_t main()
         });
     }); 
     server._delete("/api/cart/items/{}",
-        [&cservice, &citems_service](
+        [&_cart_service, &_cart_items_service](
             const http::request<nlohmann::json>& request,
             http::response_builder<nlohmann::json>& response,
             boost::smatch& _match
@@ -1247,7 +1253,7 @@ int32_t main()
 
             const int32_t user_id = request.authContext->user_id;
 
-            auto cart = cservice.get_by_user_id(user_id);
+            auto cart = _cart_service.get_by_user_id(user_id);
 
             if (!cart)
             {
@@ -1265,7 +1271,7 @@ int32_t main()
                 return;
             }
 
-            auto cart_item = citems_service.get_by_id(id);
+            auto cart_item = _cart_items_service.get_by_id(id);
 
             if (!cart_item)
             {
@@ -1283,7 +1289,7 @@ int32_t main()
                 return;
             }
 
-            auto remove_status = citems_service.remove(id);
+            auto remove_status = _cart_items_service.remove(id);
 
             if (!remove_status)
             {
@@ -1299,7 +1305,7 @@ int32_t main()
         }
     );
     server._delete("/api/cart", 
-        [&cservice, &citems_service](
+        [&_cart_service, &_cart_items_service](
             const http::request<nlohmann::json> &request,
             http::response_builder<nlohmann::json> &response,
             boost::smatch &_smatch
@@ -1317,7 +1323,7 @@ int32_t main()
 
             int32_t user_id = request.authContext->user_id;
 
-            auto cart = cservice.get_by_user_id(user_id);
+            auto cart = _cart_service.get_by_user_id(user_id);
 
             if (!cart)
             {
@@ -1335,7 +1341,7 @@ int32_t main()
                 return;
             }
 
-            auto remove_status = citems_service.remove_by_cart_id((*cart)->id);
+            auto remove_status = _cart_items_service.remove_by_cart_id((*cart)->id);
             if (!remove_status)
             {
                 handle_db_error(response, remove_status.error());
